@@ -1,0 +1,76 @@
+.header {
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+  position: sticky;
+  top: 0;
+  z-index: 40;
+}
+
+.inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-5);
+  height: 68px;
+}
+
+.logo {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 1.15rem;
+  color: var(--color-primary-dark);
+}
+.logo:hover {
+  text-decoration: none;
+}
+
+.nav {
+  display: flex;
+  gap: var(--space-5);
+  flex: 1;
+  justify-content: center;
+}
+
+.navLink {
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--color-ink-muted);
+}
+.navLink:hover {
+  color: var(--color-primary-dark);
+  text-decoration: none;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.loginLink {
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--color-ink-muted);
+}
+
+.signupLink {
+  font-weight: 700;
+  font-size: 0.9rem;
+  background: var(--color-primary);
+  color: white !important;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-sm);
+}
+.signupLink:hover {
+  background: var(--color-primary-dark);
+  text-decoration: none;
+}
+
+@media (max-width: 720px) {
+  .nav {
+    display: none;
+  }
+}

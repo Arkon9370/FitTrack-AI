@@ -1,0 +1,118 @@
+.hero {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, var(--color-primary-tint) 0%, var(--color-bg) 78%);
+  padding: var(--space-8) 0 var(--space-7);
+}
+
+.contours {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.contours path {
+  stroke: var(--color-primary);
+  stroke-width: 1.4;
+  opacity: 0.14;
+}
+
+.heroInner {
+  position: relative;
+  max-width: 760px;
+}
+
+.eyebrow {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-accent-dark);
+  background: var(--color-accent-tint);
+  padding: var(--space-1) var(--space-3);
+  border-radius: 999px;
+  margin-bottom: var(--space-5);
+}
+
+.headline {
+  font-size: clamp(2.2rem, 5vw, 3.4rem);
+  letter-spacing: -0.01em;
+  margin-bottom: var(--space-5);
+}
+
+.subhead {
+  font-size: 1.1rem;
+  color: var(--color-ink-muted);
+  max-width: 58ch;
+  margin-bottom: var(--space-6);
+}
+
+.heroActions {
+  display: flex;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.features {
+  padding: var(--space-8) 0 var(--space-6);
+}
+
+.sectionTitle {
+  font-size: 1.9rem;
+  max-width: 40ch;
+  margin-bottom: var(--space-3);
+}
+
+.sectionSubtitle {
+  color: var(--color-ink-muted);
+  max-width: 62ch;
+  margin-bottom: var(--space-6);
+  font-size: 1.02rem;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--space-5);
+}
+
+.featureCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.featureTitle {
+  font-size: 1.05rem;
+}
+
+.featureDescription {
+  color: var(--color-ink-muted);
+  font-size: 0.92rem;
+}
+
+.ctaSection {
+  padding-bottom: var(--space-8);
+}
+
+.ctaCard {
+  text-align: center;
+  padding: var(--space-7) var(--space-6);
+  background: var(--color-primary-dark);
+  border: none;
+}
+
+.ctaTitle {
+  color: white;
+  font-size: 1.7rem;
+  margin-bottom: var(--space-3);
+}
+
+.ctaText {
+  color: rgba(255, 255, 255, 0.82);
+  max-width: 56ch;
+  margin: 0 auto var(--space-6);
+}

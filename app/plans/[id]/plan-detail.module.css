@@ -1,0 +1,77 @@
+.wrap {
+  padding: var(--space-6) 0 var(--space-8);
+  max-width: 780px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--color-ink-muted);
+  width: fit-content;
+}
+
+.headerCard {
+  padding: var(--space-6);
+}
+
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--color-ink-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.title {
+  font-size: 1.9rem;
+  margin: var(--space-2) 0 var(--space-3);
+}
+
+.badges {
+  margin-bottom: var(--space-4);
+}
+
+.summary {
+  font-size: 1rem;
+  color: var(--color-ink);
+  margin-bottom: var(--space-5);
+}
+
+.why {
+  background: var(--color-primary-tint);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+}
+
+.whyLabel {
+  font-weight: 700;
+  font-size: 0.82rem;
+  color: var(--color-primary-dark);
+  margin-bottom: var(--space-1);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.whyText {
+  font-size: 0.92rem;
+  color: var(--color-primary-dark);
+}
+
+.days {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.disclaimer {
+  font-size: 0.8rem;
+  color: var(--color-ink-muted);
+  text-align: center;
+  padding: var(--space-4) 0;
+}

@@ -1,0 +1,15 @@
+.wrap {
+  padding: var(--space-6) 0 var(--space-8);
+  max-width: 760px;
+}
+
+.title {
+  font-size: 1.9rem;
+  margin-bottom: var(--space-2);
+}
+
+.subtitle {
+  color: var(--color-ink-muted);
+  margin-bottom: var(--space-6);
+  max-width: 62ch;
+}

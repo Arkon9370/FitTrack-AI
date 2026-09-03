@@ -1,0 +1,36 @@
+.card {
+  padding: var(--space-5);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.title {
+  font-size: 1.05rem;
+}
+
+.muted {
+  color: var(--color-ink-muted);
+  font-size: 0.92rem;
+}
+
+.error {
+  color: var(--color-danger);
+  font-size: 0.88rem;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-left: var(--space-5);
+  font-size: 0.92rem;
+}
+
+.list li {
+  color: var(--color-ink);
+}

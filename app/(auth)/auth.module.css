@@ -1,0 +1,54 @@
+.wrap {
+  min-height: calc(100vh - 68px - 160px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-7) var(--space-5);
+  background: radial-gradient(circle at 20% 20%, var(--color-primary-tint), transparent 55%);
+}
+
+.card {
+  width: 100%;
+  max-width: 420px;
+}
+
+.title {
+  font-size: 1.6rem;
+  margin-bottom: var(--space-2);
+}
+
+.subtitle {
+  color: var(--color-ink-muted);
+  margin-bottom: var(--space-6);
+  font-size: 0.95rem;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+}
+
+.footerText {
+  margin-top: var(--space-5);
+  font-size: 0.9rem;
+  color: var(--color-ink-muted);
+  text-align: center;
+}
+
+.errorBanner {
+  background: var(--color-danger-tint);
+  color: var(--color-danger);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  font-size: 0.88rem;
+  margin-bottom: var(--space-4);
+}
+
+.successBanner {
+  background: var(--color-primary-tint);
+  color: var(--color-primary-dark);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  font-size: 0.88rem;
+  margin-bottom: var(--space-4);
+}

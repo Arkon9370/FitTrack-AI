@@ -1,0 +1,46 @@
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-5);
+}
+
+.iconWrap {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: var(--space-1);
+}
+
+.primary {
+  background: var(--color-primary-tint);
+  color: var(--color-primary-dark);
+}
+.accent {
+  background: var(--color-accent-tint);
+  color: var(--color-accent-dark);
+}
+.gold {
+  background: var(--color-gold-tint);
+  color: var(--color-gold);
+}
+
+.label {
+  font-size: 0.8rem;
+  color: var(--color-ink-muted);
+  font-weight: 600;
+}
+
+.value {
+  font-size: 1.5rem;
+  font-weight: 600;
+  color: var(--color-primary-dark);
+}
+
+.sublabel {
+  font-size: 0.78rem;
+  color: var(--color-ink-muted);
+}

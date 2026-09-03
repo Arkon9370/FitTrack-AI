@@ -1,0 +1,23 @@
+.wrap {
+  padding: var(--space-7) 0 var(--space-8);
+  max-width: 640px;
+}
+
+.title {
+  font-size: 1.9rem;
+  margin-bottom: var(--space-2);
+}
+
+.subtitle {
+  color: var(--color-ink-muted);
+  margin-bottom: var(--space-6);
+}
+
+.card {
+  padding: var(--space-6);
+}
+
+.cardTitle {
+  font-size: 1.15rem;
+  margin-bottom: var(--space-5);
+}

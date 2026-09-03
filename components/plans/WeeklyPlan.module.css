@@ -1,0 +1,113 @@
+.dayCard {
+  overflow: hidden;
+}
+
+.dayHeader {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-4) var(--space-5);
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+}
+
+.dayLabel {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--color-ink-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.dayFocus {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 1.1rem;
+  color: var(--color-primary-dark);
+}
+
+.chevronOpen {
+  transform: rotate(180deg);
+}
+
+.dayBody {
+  padding: 0 var(--space-5) var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  border-top: 1px solid var(--color-border);
+  padding-top: var(--space-4);
+}
+
+.subsection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.subsectionHeading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: 700;
+  font-size: 0.85rem;
+  color: var(--color-ink-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.exerciseList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.exerciseItem {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.92rem;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.exerciseItem:last-child {
+  border-bottom: none;
+}
+
+.exerciseName {
+  font-weight: 600;
+}
+
+.exerciseDetail {
+  font-family: var(--font-mono);
+  color: var(--color-ink-muted);
+  font-size: 0.85rem;
+}
+
+.mealsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--space-4);
+}
+
+.mealLabel {
+  font-weight: 700;
+  font-size: 0.82rem;
+  color: var(--color-accent-dark);
+  margin-bottom: var(--space-1);
+}
+
+.mealList {
+  margin: 0;
+  padding-left: var(--space-4);
+  font-size: 0.88rem;
+  color: var(--color-ink);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}

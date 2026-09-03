@@ -1,0 +1,41 @@
+.chartCard {
+  padding: var(--space-5);
+}
+
+.chartHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-4);
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.chartTitle {
+  font-size: 1.05rem;
+}
+
+.rangeToggle {
+  display: flex;
+  gap: var(--space-1);
+  background: var(--color-surface-sunken);
+  padding: 3px;
+  border-radius: var(--radius-sm);
+}
+
+.rangeButton {
+  border: none;
+  background: transparent;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--color-ink-muted);
+  cursor: pointer;
+}
+
+.rangeButtonActive {
+  background: var(--color-surface);
+  color: var(--color-primary-dark);
+  box-shadow: var(--shadow-sm);
+}

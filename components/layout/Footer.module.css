@@ -1,0 +1,25 @@
+.footer {
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface-sunken);
+  margin-top: var(--space-8);
+  padding: var(--space-6) 0;
+}
+
+.inner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.disclaimer {
+  font-size: 0.78rem;
+  color: var(--color-ink-muted);
+  max-width: 78ch;
+  line-height: 1.6;
+}
+
+.copy {
+  font-size: 0.75rem;
+  color: var(--color-ink-muted);
+  opacity: 0.8;
+}
