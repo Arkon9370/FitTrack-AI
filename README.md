@@ -2,6 +2,9 @@
 
 **AI-powered fitness, workout, nutrition, and calorie tracking platform built with Next.js (React + TypeScript), Supabase, and Gemini.**
 
+> **Live Site:** `[COMING SOON]`
+> **Status:** `WORK IN PROGRESS`
+
 ---
 
 ## Overview
