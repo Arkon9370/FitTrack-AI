@@ -140,19 +140,77 @@ describe("save_daily_log — re-saving a day (regressions from POST /api/progres
 });
 
 describe("save_daily_log — weight sync to profiles.current_weight_kg", () => {
+  const today = new Date().toISOString().slice(0, 10); // profiles default to UTC
+  const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+
   async function profileWeight(userId: string) {
     return Number((await db.admin<{ w: string }>("select current_weight_kg w from public.profiles where user_id = $1", [userId])).rows[0].w);
   }
+  async function setProfile(userId: string, weight: number, editedDaysAgo: number) {
+    await db.admin(
+      "update public.profiles set current_weight_kg = $2 where user_id = $1; ",
+      [userId, weight]
+    );
+    // set_updated_at() trigger forces now(); disable it briefly to backdate the edit.
+    await db.admin("alter table public.profiles disable trigger trg_profiles_updated_at");
+    await db.admin("update public.profiles set updated_at = now() - make_interval(days => $2) where user_id = $1", [userId, editedDaysAgo]);
+    await db.admin("alter table public.profiles enable trigger trg_profiles_updated_at");
+  }
+  const saveWeight = (date: string, weight: number | null) =>
+    db.as(userA, (q) => save(q, { date, updateWeight: true, weight, exercises: null, foods: null }));
 
-  it("a newer weight updates the profile", async () => {
-    await db.as(userA, (q) => save(q, { date: "2026-11-25", updateWeight: true, weight: 60.2, exercises: null, foods: null }));
+  beforeEach(async () => {
+    await db.admin("delete from public.daily_logs where user_id = $1", [userA]);
+    await setProfile(userA, 62, 30);
+  });
+
+  it("a new weight logged today updates the profile", async () => {
+    await saveWeight(today, 60.2);
     expect(await profileWeight(userA)).toBe(60.2);
   });
 
-  it("an older weight does not overwrite the profile", async () => {
-    await db.as(userA, (q) => save(q, { date: "2026-11-25", updateWeight: true, weight: 60.2, exercises: null, foods: null }));
-    await db.as(userA, (q) => save(q, { date: "2026-11-01", updateWeight: true, weight: 65, exercises: null, foods: null }));
+  it("an older day never overwrites a newer weight", async () => {
+    await saveWeight(today, 60.2);
+    await saveWeight(daysAgo(3), 65);
     expect(await profileWeight(userA)).toBe(60.2);
+  });
+
+  it("re-saving an old day unchanged does not undo a later profile edit (regression)", async () => {
+    await saveWeight(daysAgo(3), 80);
+    await setProfile(userA, 75, 0); // user edits profile today
+    await db.as(userA, (q) => save(q, { date: daysAgo(3), updateWeight: true, weight: 80, exercises: [], foods: null }));
+    expect(await profileWeight(userA)).toBe(75);
+  });
+
+  it("back-filling a day older than the last profile edit does not change the profile (regression)", async () => {
+    await setProfile(userA, 75, 0);
+    await saveWeight(daysAgo(20), 82);
+    expect(await profileWeight(userA)).toBe(75);
+  });
+
+  it("clearing the newest weight falls back to the previous logged weight (regression)", async () => {
+    await saveWeight(daysAgo(2), 61);
+    await saveWeight(today, 90); // typo
+    expect(await profileWeight(userA)).toBe(90);
+    await saveWeight(today, null);
+    expect(await profileWeight(userA)).toBe(61);
+  });
+
+  it("deleting the day with the newest weight falls back too (regression)", async () => {
+    await saveWeight(daysAgo(2), 61);
+    await saveWeight(today, 90);
+    const { rows } = await db.as(userA, (q) => q<{ deleted: boolean }>("select public.delete_daily_log($1::date) as deleted", [today]));
+    expect(rows[0].deleted).toBe(true);
+    expect(await profileWeight(userA)).toBe(61);
+    const again = await db.as(userA, (q) => q<{ deleted: boolean }>("select public.delete_daily_log($1::date) as deleted", [today]));
+    expect(again.rows[0].deleted).toBe(false);
+  });
+
+  it("the sync helper refuses to act for another user", async () => {
+    const err = await pgError(() =>
+      db.as(userB, (q) => q("select public._sync_profile_weight($1, current_date, null, 1)", [userA]))
+    );
+    expect(err?.message).toMatch(/own profile|permission denied/);
   });
 });
 
