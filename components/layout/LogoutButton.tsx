@@ -9,11 +9,21 @@ import styles from "./Header.module.css";
 export function LogoutButton() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   async function handleLogout() {
     setLoading(true);
-    const supabase = createClient();
-    await supabase.auth.signOut();
+    setFailed(false);
+    try {
+      const supabase = createClient();
+      // scope "local" clears this browser's session even if the network call fails.
+      const { error } = await supabase.auth.signOut({ scope: "local" });
+      if (error) throw error;
+    } catch {
+      setFailed(true);
+      setLoading(false);
+      return;
+    }
     router.push("/");
     router.refresh();
   }
@@ -26,7 +36,7 @@ export function LogoutButton() {
       style={{ display: "flex", alignItems: "center", gap: 6, background: "none", border: "none", cursor: "pointer" }}
     >
       <LogOut size={16} aria-hidden="true" />
-      {loading ? "Logging out…" : "Log out"}
+      {loading ? "Logging out…" : failed ? "Log out failed — retry" : "Log out"}
     </button>
   );
 }

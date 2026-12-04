@@ -46,6 +46,8 @@
 }
 
 .historyRow {
+  color: inherit;
+  text-decoration: none;
   display: grid;
   grid-template-columns: 1.4fr 1fr 1fr 1fr;
   gap: var(--space-3);
@@ -54,8 +56,13 @@
   font-size: 0.9rem;
 }
 
-.historyRow:last-child {
+.historyList li:last-child .historyRow {
   border-bottom: none;
+}
+
+.historyRow:hover .historyDate,
+.historyRow:focus-visible .historyDate {
+  text-decoration: underline;
 }
 
 .historyDate {

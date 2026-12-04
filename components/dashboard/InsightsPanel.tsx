@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Sparkles } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { LoadingSpinner } from "@/components/ui/Loading";
+import { fetchJson } from "@/lib/http";
 import styles from "./InsightsPanel.module.css";
 
 export function InsightsPanel() {
@@ -14,23 +15,16 @@ export function InsightsPanel() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/insights")
-      .then(async (res) => {
-        const body = await res.json();
-        if (cancelled) return;
-        if (!res.ok) {
-          setError(body?.error || "Could not load insights.");
-        } else {
-          setInsights(body.insights || []);
-          setMessage(body.message || null);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setError("Could not load insights.");
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    fetchJson<{ insights?: string[]; message?: string }>("/api/insights").then((res) => {
+      if (cancelled) return;
+      if (!res.ok) {
+        setError(res.error || "Could not load insights.");
+      } else {
+        setInsights(res.data?.insights || []);
+        setMessage(res.data?.message || null);
+      }
+      setLoading(false);
+    });
     return () => {
       cancelled = true;
     };

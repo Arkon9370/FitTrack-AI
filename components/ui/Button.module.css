@@ -99,3 +99,13 @@
     transform: rotate(360deg);
   }
 }
+
+@media (max-width: 480px) {
+  .button {
+    white-space: normal;
+    text-align: center;
+  }
+  .lg {
+    padding: var(--space-3) var(--space-5);
+  }
+}

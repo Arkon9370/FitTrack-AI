@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { fetchJson } from "@/lib/http";
 
 export function GeneratePlanButton({ hasCurrentWeekPlan }: { hasCurrentWeekPlan: boolean }) {
   const router = useRouter();
@@ -13,19 +14,19 @@ export function GeneratePlanButton({ hasCurrentWeekPlan }: { hasCurrentWeekPlan:
   async function handleGenerate() {
     setError(null);
     setLoading(true);
-    const res = await fetch("/api/fitness-plan", {
+    const res = await fetchJson<{ plan: { id: string } }>("/api/fitness-plan", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ force: hasCurrentWeekPlan }),
+      timeoutMs: 90_000,
     });
-    const body = await res.json().catch(() => null);
     setLoading(false);
 
-    if (!res.ok) {
-      setError(body?.error || "Could not generate a plan right now.");
+    if (!res.ok || !res.data?.plan) {
+      setError(res.error || "Could not generate a plan right now.");
       return;
     }
-    router.push(`/plans/${body.plan.id}`);
+    router.push(`/plans/${res.data.plan.id}`);
     router.refresh();
   }
 
