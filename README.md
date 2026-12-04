@@ -24,13 +24,15 @@ Gemini is only used where genuine interpretation is required i.e. reading a food
 - Editable profile/settings page
 
 **Daily Logging**
-- Log today's weight
-- Log multiple exercises per day (name, sets, reps, duration, intensity)
-- Log multiple food items per day (name, quantity, unit)
-- One "Save Today's Progress" action that validates, calculates, and persists everything together
+- Log any past day (never a future one) in your own time zone: weight, exercises (name, sets, reps, duration, intensity) and food (name, quantity, unit)
+- Re-open a day to edit it. The form is pre-filled, and saving replaces the day with exactly what the form shows
+- View a day's exercises and food with calories, macros and AI confidence, or delete the day
+- One atomic save: weight, exercises and food are written in a single Postgres transaction
 
 **Nutrition & Calorie Intelligence**
 - AI-estimated calories, protein, carbs, and fat per food item, with an explicit confidence level
+- "Estimate nutrition" preview before saving. The save reuses the preview server-side, and only new or changed food is sent to the AI
+- If the AI is down, weight and workouts still save, and the stored food stays as it was until you retry
 - Deterministic MET-based exercise calorie burn
 - Deterministic BMI, BMR, and TDEE
 - A safety-bounded daily calorie target based on profile + goal
@@ -48,9 +50,11 @@ Gemini is only used where genuine interpretation is required i.e. reading a food
 
 **AI Insights**
 - Short, data-grounded observations about the user's recent trends (e.g., average intake, workout frequency) — never claims not backed by logged data
+- Cached per user and regenerated only when the underlying logs change
 
 **Engineering Quality**
 - Row Level Security enforced at the database level, not just in the UI
+- Per-user daily AI limits enforced atomically in Postgres (users cannot reset their own counters)
 - Zod validation on every server boundary, including AI output
 - Clear separation between UI, business logic, calculations, and AI logic
 - Fully responsive layout (desktop, tablet, mobile)
@@ -111,7 +115,7 @@ Gemini is only used where genuine interpretation is required i.e. reading a food
 >Everything above is available on a free tier, so the whole project can be run and hosted at zero cost.
 
 ## Database Schema
-Postgres tables, all owned by Supabase and protected by RLS.
+Postgres tables, all owned by Supabase and protected by RLS. The schema is defined by versioned migrations in `supabase/migrations/` (applied in filename order); `types/database.ts` mirrors them.
 ```
 auth.users
      |
@@ -138,6 +142,9 @@ fitness_plans
 - `daily_logs` — one row per user per calendar day; `unique(user_id, log_date)`
 - `exercises` / `food_entries` — child rows of a `daily_log`, cascade-deleted with it
 - `fitness_plans` — one row per user per week; `unique(user_id, week_start)` so a week's plan is generated once and reused
+- `ai_limits` / `ai_usage` — daily AI quotas per user; only the `consume_ai_quota()` function can increment counters
+- `insight_cache` / `nutrition_estimates` — per-user caches for AI insights and nutrition previews
+- `save_daily_log()` — `security invoker` function that saves a whole day atomically under RLS and recalculates totals from the stored rows
 
 All tables use `uuid` primary keys, explicit foreign keys, `check` constraints on ranges/enums, and indexes on the columns used for lookups (`user_id`, `log_date`, `daily_log_id`).
 
@@ -165,12 +172,12 @@ Food descriptions ("2 eggs, 1 bowl rice")
     → Server-only route handler
     → lib/ai/prompts.ts builds a structured prompt
     → Gemini returns JSON: per-item calories/protein/carbs/fat + confidence
-    → Zod schema validates shape and types
+    → Zod validates shape, types, string lengths, and that there is one item per input, in order
     → Invalid response → rejected, user sees a friendly retry message
-    → Valid response → totals computed → saved with the daily log
+    → Valid response → totals summed in code from per-item values → saved atomically with the day
 ```
 
-The prompt explicitly instructs the model to avoid inventing false precision, to lower its confidence score when quantities are vague, and to never provide medical advice.
+The prompt explicitly instructs the model to avoid inventing false precision, to lower its confidence score when quantities are vague, and to never provide medical advice. Food and exercise names are untrusted text, so they are JSON-encoded inside a delimited `<user_data>` block that the model is told to treat as data only.
 
 **Plan generation**
 
@@ -178,14 +185,19 @@ The prompt explicitly instructs the model to avoid inventing false precision, to
 Profile + last 7-14 days of weight/workouts/food
     → lib/ai/prompts.ts builds the planning prompt
     → Gemini returns a structured weekly plan (workouts per day + meals per day)
-    → Zod validates the full plan structure
+    → Zod validates the full plan: exactly 7 days, Monday → Sunday
+    → The model's calorie target is overwritten with the computed one
     → Saved to fitness_plans (not regenerated on every visit)
     → Rendered as day-by-day cards
 ```
 
 **AI abstraction**
 
-All AI-specific code lives under `lib/ai/` (`provider.ts`, `gemini.ts`, `prompts.ts`, `schemas.ts`). The rest of the app calls a provider-agnostic interface, so swapping Gemini for another model later doesn't require touching route handlers, components, or database code.
+All AI-specific code lives under `lib/ai/` (`provider.ts`, `gemini.ts`, `mock.ts`, `parse.ts`, `prompts.ts`, `schemas.ts`). The rest of the app calls a provider-agnostic interface, so swapping Gemini for another model later doesn't require touching route handlers, components, or database code.
+
+- Default model: `gemini-3.5-flash-lite` (override with `GEMINI_MODEL`). Each request times out after 25 s and transient failures are retried once.
+- `AI_PROVIDER=mock` swaps in a deterministic provider for local development, CI and end-to-end tests. It is refused on Vercel production deployments.
+- Upstream error text is logged on the server only. Users see a fixed, safe message.
 
 ---
 
@@ -196,8 +208,9 @@ All in `lib/calculations/calories.ts`:
 - **BMI** — `weight / height²`, informational category only (never a diagnosis)
 - **BMR** — Mifflin-St Jeor equation
 - **TDEE** — `BMR × activity multiplier`
-- **Calorie target** — TDEE adjusted for goal, clamped so the app never recommends under 1200
-  kcal/day or an aggressive deficit/surplus
+- **Calorie target** — TDEE adjusted for goal (−500 / +350 kcal), clamped to 1200–6000 kcal/day,
+  the same range enforced by the Zod schemas and the database. Users under 18 never get a deficit or
+  surplus.
 - **Exercise calories** — `MET × 3.5 × bodyWeightKg / 200 × durationMinutes`; if only sets/reps
   were logged, a conservative duration is estimated and the result is treated as low-confidence
 
@@ -210,71 +223,91 @@ All in `lib/calculations/calories.ts`:
 ## Installation
 
 **Prerequisites**
-- Node.js 18.18+ (Node 20 LTS recommended)
-- npm (or pnpm/yarn if you prefer — adjust commands accordingly)
-- A free [Supabase](https://supabase.com) account
-- A free [Google AI Studio](https://aistudio.google.com) API key for Gemini
+- Node.js 24 LTS (see `.nvmrc`; `nvm use`)
+- npm
+- Docker, for the local Supabase stack (`npx supabase start`)
+- For production: a free [Supabase](https://supabase.com) project and a free [Google AI Studio](https://aistudio.google.com) API key. Local development needs neither: it uses local Supabase and the mock AI.
 
 **Steps**
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/<your-username>/fittrack-ai.git
-cd fittrack-ai
+git clone https://github.com/Arkon9370/FitTrack-AI.git
+cd FitTrack-AI
 
 # 2. Install dependencies
-npm install
+npm ci
 
-# 3. Copy the environment template
-cp .env.local.example .env.local
-# then fill in the values (see Environment Variables below)
+# 3. Start local Supabase (applies supabase/migrations/ to an empty database)
+npx supabase start
 
-# 4. Set up the database
-# In the Supabase dashboard: SQL Editor → run the schema + RLS policies
-# from supabase/schema.sql and supabase/policies.sql
+# 4. Create .env.local from the running stack, using the mock AI
+node scripts/supabase-env.mjs > .env.local
+echo "AI_PROVIDER=mock" >> .env.local
+#    (or: cp .env.local.example .env.local and fill it in by hand)
 
 # 5. Start the dev server
 npm run dev
 ```
 
-Visit `http://localhost:3000`.
+Visit `http://localhost:3000`. Sign-up confirmation and password-reset emails are delivered to the local Mailpit inbox at `http://127.0.0.1:54324`.
+
+To use real Gemini locally, set `AI_PROVIDER=gemini` and `GEMINI_API_KEY` in `.env.local`.
 
 ---
 
 ## Environment Variables
 
-Create `.env.local` (never commit this file):
+Every variable is documented in [`.env.local.example`](.env.local.example). The server validates them at startup and refuses to start, naming the missing variable.
 
-```env
-NEXT_PUBLIC_SUPABASE_URL=your-supabase-project-url
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your-supabase-anon-key
-GEMINI_API_KEY=your-gemini-api-key
-```
+| Variable | Where | Required | Purpose |
+|---|---|---|---|
+| `NEXT_PUBLIC_SUPABASE_URL` | browser + server | yes | Supabase project URL |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | browser + server | yes | Supabase publishable key (`sb_publishable_…`). `NEXT_PUBLIC_SUPABASE_ANON_KEY` is accepted as a legacy fallback |
+| `AI_PROVIDER` | server | no | `gemini` (default) or `mock` |
+| `GEMINI_API_KEY` | server | when `AI_PROVIDER=gemini` | Google AI Studio key |
+| `GEMINI_MODEL` | server | no | Model override (default `gemini-3.5-flash-lite`) |
 
-- Variables prefixed `NEXT_PUBLIC_` are safe to expose to the browser (the Supabase anon key is designed for client use and is meaningless without RLS policies behind it).
-- `GEMINI_API_KEY` has **no** `NEXT_PUBLIC_` prefix — it is only ever read inside server-side Route Handlers and is never sent to the browser.
-- A template with empty placeholders lives in `.env.local.example`.
+- `NEXT_PUBLIC_` values are sent to the browser. The publishable key is designed for that: every table is protected by RLS.
+- `GEMINI_API_KEY` has no `NEXT_PUBLIC_` prefix. Only server-side route handlers read it.
+- The app never uses the Supabase secret / service-role key.
 
 ---
 
 ## Running Locally
 
 ```bash
-npm run dev        # start the dev server at localhost:3000
-npm run lint        # ESLint
-npm run type-check  # tsc --noEmit
-npm run test        # Vitest unit tests
-npm run build        # production build
-npm run start        # serve the production build locally
+npm run dev         # dev server at localhost:3000
+npm run build       # production build
+npm run start       # serve the production build
 ```
+
 ## Testing
 
+| Command | What it runs | Needs |
+|---|---|---|
+| `npm run typecheck` | `tsc --noEmit` | — |
+| `npm run lint` | ESLint | — |
+| `npm test` | Vitest: calculations, dates/time zones, validation, AI parsing, prompts, env, redirects, proxy, and the API route handlers. Route tests run the real handlers against an in-process Postgres (PGlite) with every migration applied, so RLS and the database functions are exercised | — |
+| `npm run test:db` | Migrations apply from empty; user B cannot select/insert/update/delete user A's rows in any table, including through the RPCs; quota counters cannot be reset | — (PGlite), or a local Supabase via `DATABASE_URL` |
+| `npm run test:e2e` | Playwright on a desktop and a 360 px mobile viewport: sign-up + email confirmation, onboarding, logging/editing/deleting a day, the AI-failure retry flow, dashboard charts, plan generate/regenerate, profile edit, logout, protected-route redirect, password reset | Local Supabase running and its env exported (`node scripts/supabase-env.mjs`) |
+| `npm run verify` | typecheck + lint + test + test:db + build | — |
+| `npm run smoke:gemini` | One real Gemini call per AI function | `GEMINI_API_KEY` |
+| `npm run smoke:deploy -- <url>` | Read-only checks against a deployed URL | a deployment |
+
+Run `test:db` against local Supabase instead of PGlite:
+
 ```bash
-npm run test        # Vitest — deterministic calculations + Zod schemas
-npm run typecheck   # tsc --noEmit
-npm run lint         # ESLint
-npm run build         # production build
+export $(node scripts/supabase-env.mjs | xargs)   # sets DATABASE_URL and friends
+npm run test:db
+npx playwright install chromium                   # once
+npm run test:e2e
 ```
+
+The database tests refuse to run against a non-local `DATABASE_URL`. The e2e suite builds and serves the app on `:3000`; if that port is taken, set `E2E_PORT` (and add `http://localhost:<port>/**` to the Supabase redirect URLs) or point `E2E_BASE_URL` at a server you started yourself.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs all of the above on every push to `main` and on pull requests, using the mock AI and no real secrets.
+
 ---
 
 ## Deployment
@@ -288,12 +321,9 @@ GitHub → Vercel → Next.js
    (Postgres, Auth, RLS)
 ```
 
-1. **Supabase** — create a project, run the schema and RLS policy SQL, copy the project URL and anon key.
-2. **Gemini** — generate a free API key from Google AI Studio.
-3. **GitHub** — push this repository (`.env.local` is git-ignored, so no secrets go up).
-4. **Vercel** — import the GitHub repo, add the three environment variables from `.env.local.example` in the Vercel project settings, deploy.
+Step-by-step instructions are in **[DEPLOYMENT.md](DEPLOYMENT.md)**: creating the Supabase project, applying the migrations, Auth URLs and email settings (including the built-in sender's limits), the Gemini key, Vercel environment variables, verification, and rollback.
 
-Everything above fits comfortably within Supabase's, Gemini's, and Vercel's free tiers.
+Everything fits within Supabase's, Gemini's, and Vercel's free tiers.
 
 ---
 
@@ -302,6 +332,9 @@ Everything above fits comfortably within Supabase's, Gemini's, and Vercel's free
 - **Authentication** is entirely delegated to Supabase Auth — no custom password storage.
 - **Row Level Security** is enabled on every user-owned table; policies check `auth.uid()` against the row owner, so a user can never read or write another user's data, even if they tamper with a request.
 - **Server-side validation** — every API route re-validates input with Zod, regardless of what client-side validation already did.
+- **AI cost limits** — per-user daily quotas for nutrition estimates, insights and plan generation, enforced atomically in Postgres; exceeding one returns `429` with a clear message.
+- **Redirects** — `?redirectTo=` and auth callback targets only accept same-origin relative paths.
+- **Headers** — Content-Security-Policy, `frame-ancestors 'none'`, HSTS, `nosniff`, strict referrer and permissions policies.
 - **AI output is never trusted blindly** — Gemini responses are parsed and validated against a Zod schema before being stored; invalid responses are rejected rather than saved.
 - **Secrets** live only in environment variables; `GEMINI_API_KEY` is never exposed to client code, and `.env.local` is git-ignored.
 - **Error messages** shown to users are generic and safe; stack traces, database errors, and internal details are logged server-side only.
@@ -313,7 +346,8 @@ Everything above fits comfortably within Supabase's, Gemini's, and Vercel's free
 - AI-estimated nutrition values are approximations based on natural-language descriptions, not verified nutritional data — they should be treated as estimates, not lab measurements.
 - Exercise calorie estimates use standard MET values and a simplified formula; they don't account for individual fitness level, terrain, or equipment.
 - The app currently has no wearable/device integration, so all data is self-reported.
-- Gemini's free tier has request-per-minute and per-day limits; heavy usage may require upgrading to a paid tier.
+- Gemini's free tier has request-per-minute and per-day limits; heavy usage may require upgrading to a paid tier. The app's own per-user daily limits (`ai_limits` table) keep usage predictable.
+- Supabase's built-in email sender only delivers to your own organization's members (about 2 emails/hour); configure custom SMTP before inviting other users (see DEPLOYMENT.md).
 - Plan generation quality depends on how much history a user has logged — a brand-new account gets a more generic first plan.
 
 ---
