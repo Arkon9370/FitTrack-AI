@@ -1,0 +1,2 @@
+-- Local development seed (applied by `supabase db reset`). Intentionally empty:
+-- tests create their own users and data.
