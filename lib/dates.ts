@@ -37,6 +37,27 @@ export function isValidTimeZone(tz: unknown): tz is string {
   }
 }
 
+/**
+ * Some ICU builds (e.g. Chromium's) still report legacy link names. Show and
+ * store the current IANA names; both forms work with Intl.
+ */
+const LEGACY_ZONE_NAMES: Record<string, string> = {
+  "Asia/Calcutta": "Asia/Kolkata",
+  "Asia/Saigon": "Asia/Ho_Chi_Minh",
+  "Asia/Katmandu": "Asia/Kathmandu",
+  "Asia/Rangoon": "Asia/Yangon",
+  "Europe/Kiev": "Europe/Kyiv",
+  "America/Buenos_Aires": "America/Argentina/Buenos_Aires",
+  "Atlantic/Faeroe": "Atlantic/Faroe",
+  "Pacific/Truk": "Pacific/Chuuk",
+  "Pacific/Ponape": "Pacific/Pohnpei",
+  "Pacific/Enderbury": "Pacific/Kanton",
+};
+
+export function canonicalTimeZone(tz: string): string {
+  return LEGACY_ZONE_NAMES[tz] ?? tz;
+}
+
 /** Returns `tz` when it is a valid IANA zone, otherwise UTC. */
 export function resolveTimeZone(tz: string | null | undefined): string {
   return isValidTimeZone(tz) ? tz : DEFAULT_TIME_ZONE;

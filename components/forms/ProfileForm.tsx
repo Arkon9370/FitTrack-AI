@@ -8,7 +8,7 @@ import type { Profile } from "@/types";
 import { Input, Select } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { fetchJson } from "@/lib/http";
-import { DEFAULT_TIME_ZONE, resolveTimeZone } from "@/lib/dates";
+import { canonicalTimeZone, DEFAULT_TIME_ZONE, resolveTimeZone } from "@/lib/dates";
 import styles from "./ProfileForm.module.css";
 
 const activityOptions = Object.entries(ACTIVITY_LEVEL_LABELS).map(([value, label]) => ({
@@ -24,7 +24,7 @@ const genderOptions = [
 
 function detectTimeZone(): string {
   try {
-    return resolveTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    return canonicalTimeZone(resolveTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone));
   } catch {
     return DEFAULT_TIME_ZONE;
   }
@@ -37,7 +37,7 @@ function timeZoneOptions(current: string) {
   } catch {
     zones = [];
   }
-  const all = Array.from(new Set([current, DEFAULT_TIME_ZONE, ...zones])).sort();
+  const all = Array.from(new Set([current, DEFAULT_TIME_ZONE, ...zones].map(canonicalTimeZone))).sort();
   return all.map((z) => ({ value: z, label: z.replaceAll("_", " ") }));
 }
 

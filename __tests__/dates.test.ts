@@ -118,3 +118,13 @@ describe("validation helpers", () => {
     expect(isFutureDate("2026-12-05", KOLKATA, now)).toBe(true);
   });
 });
+
+describe("canonicalTimeZone (Chromium reports Asia/Calcutta)", () => {
+  it("maps legacy names to current IANA names that still validate", async () => {
+    const { canonicalTimeZone } = await import("@/lib/dates");
+    expect(canonicalTimeZone("Asia/Calcutta")).toBe("Asia/Kolkata");
+    expect(canonicalTimeZone("Europe/Kiev")).toBe("Europe/Kyiv");
+    expect(canonicalTimeZone("Asia/Tokyo")).toBe("Asia/Tokyo");
+    for (const tz of ["Asia/Kolkata", "Europe/Kyiv", "Asia/Ho_Chi_Minh", "Pacific/Kanton"]) expect(isValidTimeZone(tz)).toBe(true);
+  });
+});

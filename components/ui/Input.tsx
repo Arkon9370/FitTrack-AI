@@ -22,7 +22,12 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
       <div className={styles.field}>
         <label htmlFor={inputId} className={styles.label}>
           {label}
-          {required ? <span className={styles.required}> *</span> : null}
+          {required ? (
+            <span className={styles.required} aria-hidden="true">
+              {" "}
+              *
+            </span>
+          ) : null}
         </label>
         {hint ? (
           <p id={hintId} className={styles.hint}>
@@ -33,6 +38,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
           ref={ref}
           id={inputId}
           className={[styles.input, error ? styles.inputError : "", className || ""].join(" ")}
+          required={required}
           aria-invalid={!!error}
           aria-describedby={[hintId, errorId].filter(Boolean).join(" ") || undefined}
           {...rest}
@@ -63,7 +69,12 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
       <div className={styles.field}>
         <label htmlFor={selectId} className={styles.label}>
           {label}
-          {required ? <span className={styles.required}> *</span> : null}
+          {required ? (
+            <span className={styles.required} aria-hidden="true">
+              {" "}
+              *
+            </span>
+          ) : null}
         </label>
         {hint ? (
           <p id={hintId} className={styles.hint}>
@@ -74,6 +85,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
           ref={ref}
           id={selectId}
           className={[styles.input, styles.select, error ? styles.inputError : "", className || ""].join(" ")}
+          required={required}
           aria-invalid={!!error}
           aria-describedby={[hintId, errorId].filter(Boolean).join(" ") || undefined}
           {...rest}
