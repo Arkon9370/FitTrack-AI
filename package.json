@@ -9,7 +9,11 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:db": "vitest run -c vitest.db.config.mts"
+    "test:db": "vitest run -c vitest.db.config.mts",
+    "test:e2e": "playwright test",
+    "verify": "npm run typecheck && npm run lint && npm run test && npm run test:db && npm run build",
+    "smoke:gemini": "vitest run -c vitest.smoke.config.mts",
+    "smoke:deploy": "node scripts/smoke-deploy.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.16.0",
@@ -35,5 +39,8 @@
     "pg": "^8.23.1",
     "typescript": "^5",
     "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=24.0.0 <25"
   }
 }
