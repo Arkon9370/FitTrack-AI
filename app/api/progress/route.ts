@@ -1,210 +1,218 @@
 import { NextResponse } from "next/server";
 import { createClient, getAuthenticatedUser } from "@/lib/supabase/server";
+import { fetchProfile } from "@/lib/supabase/queries";
 import { ProgressInputSchema } from "@/lib/validations/schemas";
-import { mapDailyLog, mapExercise, mapFoodEntry, mapProfile } from "@/lib/mappers";
-import {
-  calculateExerciseCalories,
-  estimateCaloriesFromSetsReps,
-} from "@/lib/calculations/calories";
-import { aiProvider, AIProviderError } from "@/lib/ai";
+import { mapDailyLog } from "@/lib/mappers";
+import { addDays, isFutureDate, isISODate, todayInTimeZone } from "@/lib/dates";
+import { exerciseCalories } from "@/lib/calculations/nutrition";
+import { resolveFoodNutrition } from "@/lib/server/nutrition";
+import { loadDay } from "@/lib/server/day";
+import type { Json } from "@/types/database";
+
+// One AI call (two attempts at most) plus a few queries.
+export const maxDuration = 60;
+
+const json = (body: unknown, status = 200) => NextResponse.json(body, { status });
+const serverError = (what: string, err: unknown) => {
+  console.error(`[progress] ${what}`, err);
+  return json({ error: "Something went wrong saving your progress. Please try again." }, 500);
+};
 
 /**
- * POST /api/progress
+ * POST /api/progress — save one calendar day.
  *
- * Pipeline (see README "AI Pipeline" section for the full diagram):
- *   1. Authenticate (session-derived user, never client-supplied)
- *   2. Validate request body with Zod
- *   3. Load the user's profile (needed for MET calorie math + AI context)
- *   4. Upsert the day's daily_logs row
- *   5. Compute + insert exercises deterministically (no AI dependency)
- *   6. If foods were logged, send descriptions to Gemini for nutrition
- *      estimation, validate the structured response, and insert food_entries
- *   7. Recompute and persist the day's calorie totals
+ *   1. Authenticate (session-derived user, never client-supplied) and validate.
+ *   2. Reject dates in the future for the user's time zone.
+ *   3. Compute exercise calories deterministically.
+ *   4. If food was sent, resolve nutrition BEFORE touching stored rows:
+ *      unchanged lines reuse stored values, previewed lines reuse the server
+ *      preview cache, only new/changed lines go to the AI (quota-checked).
+ *      The AI's count and order are verified; totals are never taken from it.
+ *   5. One RPC (save_daily_log, security invoker → RLS applies) writes the
+ *      day atomically. If food could not be estimated, food is left exactly
+ *      as stored and weight + exercises are still saved.
  *
- * Consistency note: Supabase's REST API does not expose multi-statement
- * client transactions, so this route performs the writes in a careful order
- * (parent row first, then children) and treats AI/food failures as
- * *partial* success — the workout is never lost just because the AI call
- * failed. The response tells the client exactly what succeeded.
+ * Omitted fields keep what is stored; null weight / empty arrays remove.
  */
 export async function POST(request: Request) {
   const user = await getAuthenticatedUser();
-  if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+  if (!user) return json({ error: "Not authenticated" }, 401);
 
   const body = await request.json().catch(() => null);
   const parsed = ProgressInputSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json(
-      { error: "Invalid progress data", issues: parsed.error.issues },
-      { status: 400 }
-    );
+    return json({ error: parsed.error.issues[0]?.message ?? "Invalid progress data", issues: parsed.error.issues }, 400);
   }
   const input = parsed.data;
-
   const supabase = await createClient();
 
-  const { data: profileRow, error: profileError } = await supabase
-    .from("profiles")
-    .select("*")
-    .eq("user_id", user.id)
-    .maybeSingle();
-
-  if (profileError || !profileRow) {
-    return NextResponse.json(
-      { error: "Complete your profile before logging progress." },
-      { status: 400 }
-    );
+  let profile;
+  try {
+    profile = await fetchProfile(supabase, user.id);
+  } catch (err) {
+    return serverError("profile", err);
   }
-  const profile = mapProfile(profileRow);
-  const bodyWeightKg = input.weightKg ?? profile.currentWeightKg;
+  if (!profile) return json({ error: "Complete your profile before logging progress." }, 400);
 
-  // ---- 4. Upsert daily_logs ----
-  const { data: dailyLogRow, error: dailyLogError } = await supabase
-    .from("daily_logs")
-    .upsert(
-      {
-        user_id: user.id,
-        log_date: input.logDate,
-        weight_kg: input.weightKg ?? null,
-      },
-      { onConflict: "user_id,log_date" }
-    )
-    .select("*")
-    .single();
-
-  if (dailyLogError || !dailyLogRow) {
-    console.error("daily_log upsert error", dailyLogError);
-    return NextResponse.json({ error: "Failed to save today's log." }, { status: 500 });
-  }
-  const dailyLogId = dailyLogRow.id;
-
-  // ---- 5. Deterministic exercise calories ----
-  let caloriesBurned = 0;
-  if (input.exercises.length > 0) {
-    // Clear existing exercises for this log so re-submitting doesn't duplicate.
-    await supabase.from("exercises").delete().eq("daily_log_id", dailyLogId);
-
-    const exerciseRows = input.exercises.map((ex) => {
-      const durationMinutes = ex.durationMinutes ?? null;
-      const estimatedCalories =
-        durationMinutes && durationMinutes > 0
-          ? calculateExerciseCalories(ex.intensity, durationMinutes, bodyWeightKg)
-          : ex.sets && ex.reps
-            ? estimateCaloriesFromSetsReps(ex.sets, ex.reps, ex.intensity, bodyWeightKg)
-            : 0;
-      caloriesBurned += estimatedCalories;
-      return {
-        daily_log_id: dailyLogId,
-        exercise_name: ex.exerciseName,
-        sets: ex.sets ?? null,
-        reps: ex.reps ?? null,
-        duration_minutes: durationMinutes,
-        intensity: ex.intensity,
-        estimated_calories: estimatedCalories,
-      };
-    });
-
-    const { error: exerciseError } = await supabase.from("exercises").insert(exerciseRows);
-    if (exerciseError) {
-      console.error("exercise insert error", exerciseError);
-      return NextResponse.json(
-        { error: "Failed to save workout. Your log date was created; please retry." },
-        { status: 500 }
-      );
-    }
+  if (isFutureDate(input.logDate, profile.timezone)) {
+    return json({ error: "You can't log a day that hasn't happened yet." }, 400);
   }
 
-  // ---- 6. AI nutrition analysis (best-effort; failures don't lose the workout) ----
-  let caloriesConsumed = 0;
+  let existing;
+  try {
+    existing = await loadDay(supabase, user.id, input.logDate);
+  } catch (err) {
+    return serverError("load day", err);
+  }
+
+  const bodyWeightKg = input.weightKg ?? existing.dailyLog?.weightKg ?? profile.currentWeightKg;
+
+  const exerciseRows = input.exercises?.map((ex) => ({
+    exercise_name: ex.exerciseName,
+    sets: ex.sets ?? null,
+    reps: ex.reps ?? null,
+    duration_minutes: ex.durationMinutes ?? null,
+    intensity: ex.intensity,
+    estimated_calories: exerciseCalories(ex, bodyWeightKg),
+  }));
+
+  let foodRows: Json[] | null = null;
   let nutritionWarning: string | null = null;
-
-  if (input.foods.length > 0) {
-    await supabase.from("food_entries").delete().eq("daily_log_id", dailyLogId);
-
+  let foodStatus = 200;
+  if (input.foods) {
+    let resolution;
     try {
-      const descriptions = input.foods.map((f) => `${f.quantity} ${f.unit} ${f.foodName}`);
-      const analysis = await aiProvider.analyzeNutrition(descriptions);
-
-      const foodRows = analysis.foods.map((f) => ({
-        daily_log_id: dailyLogId,
-        food_name: f.name,
+      resolution = await resolveFoodNutrition(
+        supabase,
+        input.foods,
+        existing.foods.map((f) => ({
+          food_name: f.foodName,
+          quantity: f.quantity,
+          unit: f.unit,
+          estimated_calories: f.estimatedCalories,
+          protein_g: f.proteinG,
+          carbohydrates_g: f.carbohydratesG,
+          fat_g: f.fatG,
+          confidence: f.confidence,
+        }))
+      );
+    } catch (err) {
+      return serverError("nutrition", err);
+    }
+    if (resolution.ok) {
+      foodRows = resolution.foods.map((f) => ({
+        food_name: f.foodName,
         quantity: f.quantity,
         unit: f.unit,
-        estimated_calories: Math.round(f.estimatedCalories),
-        protein_g: f.proteinGrams,
-        carbohydrates_g: f.carbohydrateGrams,
-        fat_g: f.fatGrams,
+        estimated_calories: f.estimatedCalories,
+        protein_g: f.proteinG,
+        carbohydrates_g: f.carbohydratesG,
+        fat_g: f.fatG,
         confidence: f.confidence,
       }));
-
-      if (foodRows.length > 0) {
-        const { error: foodError } = await supabase.from("food_entries").insert(foodRows);
-        if (foodError) throw foodError;
-      }
-      caloriesConsumed = Math.round(analysis.totalCalories);
-    } catch (err) {
-      if (err instanceof AIProviderError) {
-        nutritionWarning = err.message;
-      } else {
-        console.error("nutrition analysis error", err);
-        nutritionWarning = "Could not analyze your meals right now. Your workout was saved.";
-      }
+    } else {
+      foodStatus = resolution.status === 429 && resolution.reason === "quota_exceeded" ? 429 : 200;
+      nutritionWarning = `${resolution.message} Your weight and workout were saved; your food list was not changed — try saving again.`;
     }
   }
 
-  // ---- 7. Persist totals ----
-  const { data: updatedLog, error: updateError } = await supabase
-    .from("daily_logs")
-    .update({ calories_consumed: caloriesConsumed, calories_burned: caloriesBurned })
-    .eq("id", dailyLogId)
-    .select("*")
-    .single();
+  const { error: saveError } = await supabase.rpc("save_daily_log", {
+    p_log_date: input.logDate,
+    p_update_weight: input.weightKg !== undefined,
+    p_weight_kg: input.weightKg ?? null,
+    p_exercises: (exerciseRows ?? null) as Json,
+    p_foods: foodRows,
+  });
+  if (saveError) return serverError("save_daily_log", saveError);
 
-  if (updateError || !updatedLog) {
-    console.error("daily_log totals update error", updateError);
-    return NextResponse.json({ error: "Failed to save totals." }, { status: 500 });
+  let day;
+  try {
+    day = await loadDay(supabase, user.id, input.logDate);
+  } catch (err) {
+    return serverError("reload day", err);
   }
 
-  const { data: exerciseRows } = await supabase
-    .from("exercises")
-    .select("*")
-    .eq("daily_log_id", dailyLogId);
-  const { data: foodRows } = await supabase
-    .from("food_entries")
-    .select("*")
-    .eq("daily_log_id", dailyLogId);
-
-  return NextResponse.json({
-    dailyLog: mapDailyLog(updatedLog),
-    exercises: (exerciseRows || []).map(mapExercise),
-    foods: (foodRows || []).map(mapFoodEntry),
-    nutritionWarning,
-  });
+  const foodSaved = input.foods === undefined || foodRows !== null;
+  return json(
+    {
+      ...day,
+      foodSaved,
+      nutritionWarning,
+      ...(foodStatus === 429 ? { error: nutritionWarning } : {}),
+    },
+    foodStatus
+  );
 }
 
+/**
+ * GET /api/progress?date=YYYY-MM-DD → that day's log, exercises, food and totals.
+ * GET /api/progress?days=N (1–90, default 30) → daily logs for the last N days
+ * in the user's time zone.
+ */
 export async function GET(request: Request) {
   const user = await getAuthenticatedUser();
-  if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+  if (!user) return json({ error: "Not authenticated" }, 401);
 
   const { searchParams } = new URL(request.url);
-  const days = Math.min(90, Math.max(1, Number(searchParams.get("days")) || 30));
-
   const supabase = await createClient();
-  const since = new Date();
-  since.setDate(since.getDate() - days);
-  const sinceStr = since.toISOString().slice(0, 10);
+
+  const date = searchParams.get("date");
+  if (date !== null) {
+    if (!isISODate(date)) return json({ error: "Invalid date" }, 400);
+    try {
+      return json(await loadDay(supabase, user.id, date));
+    } catch (err) {
+      console.error("[progress] GET day", err);
+      return json({ error: "Failed to load that day." }, 500);
+    }
+  }
+
+  const days = Math.min(90, Math.max(1, Math.trunc(Number(searchParams.get("days"))) || 30));
+  let profile;
+  try {
+    profile = await fetchProfile(supabase, user.id);
+  } catch (err) {
+    console.error("[progress] GET profile", err);
+    return json({ error: "Failed to load progress." }, 500);
+  }
+  const today = todayInTimeZone(profile?.timezone ?? "UTC");
 
   const { data, error } = await supabase
     .from("daily_logs")
     .select("*")
     .eq("user_id", user.id)
-    .gte("log_date", sinceStr)
+    .gte("log_date", addDays(today, -(days - 1)))
+    .lte("log_date", today)
     .order("log_date", { ascending: true });
 
   if (error) {
-    console.error("progress GET error", error);
-    return NextResponse.json({ error: "Failed to load progress." }, { status: 500 });
+    console.error("[progress] GET list", error);
+    return json({ error: "Failed to load progress." }, 500);
   }
 
-  return NextResponse.json({ dailyLogs: (data || []).map(mapDailyLog) });
+  return json({ dailyLogs: (data || []).map(mapDailyLog) });
+}
+
+/** DELETE /api/progress?date=YYYY-MM-DD — deletes the day (children cascade). */
+export async function DELETE(request: Request) {
+  const user = await getAuthenticatedUser();
+  if (!user) return json({ error: "Not authenticated" }, 401);
+
+  const date = new URL(request.url).searchParams.get("date");
+  if (!isISODate(date)) return json({ error: "Invalid date" }, 400);
+
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("daily_logs")
+    .delete()
+    .eq("user_id", user.id)
+    .eq("log_date", date)
+    .select("id");
+
+  if (error) {
+    console.error("[progress] DELETE", error);
+    return json({ error: "Failed to delete that day." }, 500);
+  }
+  if (!data || data.length === 0) return json({ error: "Nothing is logged for that day." }, 404);
+  return json({ deleted: true, date });
 }

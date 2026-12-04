@@ -1,14 +1,24 @@
 import { NextResponse } from "next/server";
 import { createClient, getAuthenticatedUser } from "@/lib/supabase/server";
-import type { Database } from "@/types/database";
-import { mapFitnessPlan, mapProfile } from "@/lib/mappers";
+import { fetchProfile } from "@/lib/supabase/queries";
+import type { Json } from "@/types/database";
+import { mapFitnessPlan } from "@/lib/mappers";
 import { calorieTargetForProfile } from "@/lib/calculations/calories";
 import { addDays, getWeekBounds, todayInTimeZone } from "@/lib/dates";
-import { aiProvider, AIProviderError } from "@/lib/ai";
+import { getAIProvider, AIProviderError, aiErrorStatus } from "@/lib/ai";
+import { withComputedCalorieTarget } from "@/lib/ai/parse";
+import { consumeAIQuota, quotaExceededMessage } from "@/lib/server/quota";
 import { ACTIVITY_LEVEL_LABELS, FITNESS_GOAL_LABELS } from "@/types";
 
 /**
- * GET /api/fitness-plan — list the user's saved plans, most recent first.
+ * Plan generation is the slowest call (large structured output). Gemini is
+ * capped at 25 s per attempt with one retry, so 60 s covers the worst case
+ * and stays far below Vercel Hobby's 300 s limit.
+ */
+export const maxDuration = 60;
+
+/**
+ * GET /api/fitness-plan — list the user's saved plans, most recent week first.
  */
 export async function GET() {
   const user = await getAuthenticatedUser();
@@ -19,10 +29,10 @@ export async function GET() {
     .from("fitness_plans")
     .select("*")
     .eq("user_id", user.id)
-    .order("created_at", { ascending: false });
+    .order("week_start", { ascending: false });
 
   if (error) {
-    console.error("fitness-plan GET error", error);
+    console.error("[fitness-plan] GET", error);
     return NextResponse.json({ error: "Failed to load plans." }, { status: 500 });
   }
 
@@ -30,12 +40,12 @@ export async function GET() {
 }
 
 /**
- * POST /api/fitness-plan — generate (or return the cached) plan for the
- * current week.
+ * POST /api/fitness-plan — generate (or return the saved) plan for the
+ * user's current week (Monday–Sunday in their time zone).
  *
- * Free-tier protection: a plan is generated at most once per calendar week
- * per user unless `force` is explicitly passed — this is the simple,
- * PostgreSQL-backed rate limiting strategy described in the project brief.
+ * Without `force`, an existing plan for the week is returned. Every actual
+ * generation (first or forced) consumes one unit of the daily "plan" quota.
+ * The stored calorie target is always the deterministic one.
  */
 export async function POST(request: Request) {
   const user = await getAuthenticatedUser();
@@ -45,88 +55,91 @@ export async function POST(request: Request) {
   const force = body?.force === true;
 
   const supabase = await createClient();
-
-  const { data: profileRow, error: profileError } = await supabase
-    .from("profiles")
-    .select("*")
-    .eq("user_id", user.id)
-    .maybeSingle();
-
-  if (profileError) {
-    console.error("fitness-plan profile error", profileError);
+  let profile;
+  try {
+    profile = await fetchProfile(supabase, user.id);
+  } catch (err) {
+    console.error("[fitness-plan] profile", err);
     return NextResponse.json({ error: "Failed to load your profile." }, { status: 500 });
   }
-  if (!profileRow) {
-    return NextResponse.json(
-      { error: "Complete your profile before generating a plan." },
-      { status: 400 }
-    );
+  if (!profile) {
+    return NextResponse.json({ error: "Complete your profile before generating a plan." }, { status: 400 });
   }
-  const profile = mapProfile(profileRow);
+
   const today = todayInTimeZone(profile.timezone);
   const { weekStart, weekEnd } = getWeekBounds(today);
 
   if (!force) {
-    const { data: existing } = await supabase
+    const { data: existing, error } = await supabase
       .from("fitness_plans")
       .select("*")
       .eq("user_id", user.id)
       .eq("week_start", weekStart)
       .maybeSingle();
-
-    if (existing) {
-      return NextResponse.json({ plan: mapFitnessPlan(existing), cached: true });
+    if (error) {
+      console.error("[fitness-plan] existing", error);
+      return NextResponse.json({ error: "Failed to load your plans." }, { status: 500 });
     }
+    if (existing) return NextResponse.json({ plan: mapFitnessPlan(existing), cached: true });
   }
 
   const { target: calorieTarget } = calorieTargetForProfile(profile, profile.currentWeightKg);
 
-  // Pull ~14 days of history for context.
-  const since = addDays(today, -13);
-  const { data: logs } = await supabase
+  // ~14 days of history (user's time zone) for context.
+  const { data: logs, error: logsError } = await supabase
     .from("daily_logs")
     .select("id, log_date, weight_kg")
     .eq("user_id", user.id)
-    .gte("log_date", since)
+    .gte("log_date", addDays(today, -13))
+    .lte("log_date", today)
     .order("log_date", { ascending: false });
+  if (logsError) {
+    console.error("[fitness-plan] logs", logsError);
+    return NextResponse.json({ error: "Failed to load your history." }, { status: 500 });
+  }
 
   const logIds = (logs || []).map((l) => l.id);
+  const logDateById = new Map((logs || []).map((l) => [l.id, l.log_date]));
   const recentWeights = (logs || [])
     .filter((l) => l.weight_kg !== null)
     .map((l) => ({ date: l.log_date, weightKg: Number(l.weight_kg) }));
 
   let recentWorkouts: { date: string; exerciseName: string; intensity: string }[] = [];
   let recentFoods: { date: string; foodName: string; calories: number }[] = [];
-
   if (logIds.length > 0) {
-    const logDateById = new Map((logs || []).map((l) => [l.id, l.log_date]));
-
-    const { data: exerciseRows } = await supabase
-      .from("exercises")
-      .select("daily_log_id, exercise_name, intensity")
-      .in("daily_log_id", logIds)
-      .limit(50);
-    recentWorkouts = (exerciseRows || []).map((e) => ({
+    const [ex, food] = await Promise.all([
+      supabase.from("exercises").select("daily_log_id, exercise_name, intensity").in("daily_log_id", logIds).limit(50),
+      supabase.from("food_entries").select("daily_log_id, food_name, estimated_calories").in("daily_log_id", logIds).limit(80),
+    ]);
+    if (ex.error || food.error) {
+      console.error("[fitness-plan] history", ex.error ?? food.error);
+      return NextResponse.json({ error: "Failed to load your history." }, { status: 500 });
+    }
+    recentWorkouts = (ex.data || []).map((e) => ({
       date: logDateById.get(e.daily_log_id) || "",
       exerciseName: e.exercise_name,
       intensity: e.intensity,
     }));
-
-    const { data: foodRows } = await supabase
-      .from("food_entries")
-      .select("daily_log_id, food_name, estimated_calories")
-      .in("daily_log_id", logIds)
-      .limit(80);
-    recentFoods = (foodRows || []).map((f) => ({
+    recentFoods = (food.data || []).map((f) => ({
       date: logDateById.get(f.daily_log_id) || "",
       foodName: f.food_name,
       calories: f.estimated_calories,
     }));
   }
 
+  try {
+    const quota = await consumeAIQuota(supabase, "plan");
+    if (!quota.allowed) {
+      return NextResponse.json({ error: quotaExceededMessage("plan", quota.limit) }, { status: 429 });
+    }
+  } catch (err) {
+    console.error("[fitness-plan] quota", err);
+    return NextResponse.json({ error: "Failed to generate a plan right now." }, { status: 500 });
+  }
+
   let plan;
   try {
-    plan = await aiProvider.generateFitnessPlan({
+    plan = await getAIProvider().generateFitnessPlan({
       age: profile.age,
       gender: profile.gender,
       heightCm: profile.heightCm,
@@ -141,13 +154,14 @@ export async function POST(request: Request) {
     });
   } catch (err) {
     if (err instanceof AIProviderError) {
-      const status = err.kind === "rate_limited" ? 429 : 502;
-      return NextResponse.json({ error: err.message }, { status });
+      console.error(`[fitness-plan] AI ${err.kind}: ${err.detail ?? ""}`);
+      return NextResponse.json({ error: err.message }, { status: aiErrorStatus(err) });
     }
-    console.error("fitness plan generation error", err);
+    console.error("[fitness-plan] generation error", err);
     return NextResponse.json({ error: "Failed to generate a plan right now." }, { status: 500 });
   }
 
+  const finalPlan = withComputedCalorieTarget(plan, calorieTarget);
   const { data: savedPlan, error: saveError } = await supabase
     .from("fitness_plans")
     .upsert(
@@ -157,7 +171,7 @@ export async function POST(request: Request) {
         week_end: weekEnd,
         goal: FITNESS_GOAL_LABELS[profile.fitnessGoal],
         calorie_target: calorieTarget,
-        plan_json: plan as unknown as Database["public"]["Tables"]["fitness_plans"]["Insert"]["plan_json"],
+        plan_json: finalPlan as unknown as Json,
       },
       { onConflict: "user_id,week_start" }
     )
@@ -165,7 +179,7 @@ export async function POST(request: Request) {
     .single();
 
   if (saveError || !savedPlan) {
-    console.error("fitness plan save error", saveError);
+    console.error("[fitness-plan] save", saveError);
     return NextResponse.json({ error: "Plan was generated but could not be saved." }, { status: 500 });
   }
 

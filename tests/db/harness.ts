@@ -73,6 +73,10 @@ grant execute on function auth.uid() to anon, authenticated, service_role;
 
 class TxError extends Error {}
 
+const PG_DATE = 1082;
+const PG_TIMESTAMPTZ = 1184;
+const PG_NUMERIC = 1700;
+
 export async function openTestDb(): Promise<TestDb> {
   const url = process.env.DATABASE_URL;
   if (url) return openPg(url);
@@ -82,7 +86,11 @@ export async function openTestDb(): Promise<TestDb> {
 async function openPglite(): Promise<TestDb> {
   const { PGlite } = await import("@electric-sql/pglite");
   const { pgcrypto } = await import("@electric-sql/pglite/contrib/pgcrypto");
-  const db = new PGlite({ extensions: { pgcrypto } });
+  // Match PostgREST's JSON: dates/timestamps as strings, numerics as numbers.
+  const db = new PGlite({
+    extensions: { pgcrypto },
+    parsers: { [PG_DATE]: (v: string) => v, [PG_TIMESTAMPTZ]: (v: string) => v, [PG_NUMERIC]: (v: string) => Number(v) },
+  });
   await db.exec(SUPABASE_SHIM);
   for (const file of migrationFiles()) {
     try {
@@ -116,8 +124,17 @@ async function openPglite(): Promise<TestDb> {
 }
 
 async function openPg(url: string): Promise<TestDb> {
-  const { Client } = await import("pg");
-  const client = new Client({ connectionString: url });
+  const { Client, types } = await import("pg");
+  const client = new Client({
+    connectionString: url,
+    types: {
+      getTypeParser: ((oid: number, format?: "text" | "binary") => {
+        if (oid === PG_DATE || oid === PG_TIMESTAMPTZ) return (v: string) => v;
+        if (oid === PG_NUMERIC) return (v: string) => Number(v);
+        return types.getTypeParser(oid, format);
+      }) as typeof types.getTypeParser,
+    },
+  });
   await client.connect();
 
   const admin = async <T>(sql: string, params: unknown[] = []) =>

@@ -1,6 +1,8 @@
-// Hand-written equivalent of `supabase gen types typescript`.
-// If you regenerate against a live project, this file can be replaced
-// with the generated output — the app only relies on the shapes below.
+// Hand-written equivalent of `supabase gen types typescript`, kept in sync
+// with supabase/migrations/. If you regenerate against a live project
+// (`npx supabase gen types typescript --local > types/database.ts`), this
+// file can be replaced with the generated output — the app only relies on
+// the shapes below.
 
 export type Json =
   | string
@@ -81,11 +83,13 @@ export interface Database {
           duration_minutes: number | null;
           intensity: string;
           estimated_calories: number;
+          position: number;
           created_at: string;
         };
         Insert: {
           id?: string;
           daily_log_id: string;
+          position?: number;
           exercise_name: string;
           sets?: number | null;
           reps?: number | null;
@@ -116,11 +120,13 @@ export interface Database {
           carbohydrates_g: number;
           fat_g: number;
           confidence: string;
+          position: number;
           created_at: string;
         };
         Insert: {
           id?: string;
           daily_log_id: string;
+          position?: number;
           food_name: string;
           quantity: number;
           unit: string;
@@ -165,9 +171,66 @@ export interface Database {
         Update: Partial<Database["public"]["Tables"]["fitness_plans"]["Insert"]>;
         Relationships: [];
       };
+      ai_limits: {
+        Row: { kind: string; daily_limit: number };
+        Insert: { kind: string; daily_limit: number };
+        Update: Partial<Database["public"]["Tables"]["ai_limits"]["Insert"]>;
+        Relationships: [];
+      };
+      ai_usage: {
+        Row: { user_id: string; usage_date: string; kind: string; count: number };
+        Insert: { user_id: string; usage_date: string; kind: string; count?: number };
+        Update: Partial<Database["public"]["Tables"]["ai_usage"]["Insert"]>;
+        Relationships: [];
+      };
+      insight_cache: {
+        Row: { user_id: string; input_hash: string; insights: Json; generated_at: string };
+        Insert: { user_id: string; input_hash: string; insights: Json; generated_at?: string };
+        Update: Partial<Database["public"]["Tables"]["insight_cache"]["Insert"]>;
+        Relationships: [];
+      };
+      nutrition_estimates: {
+        Row: {
+          user_id: string;
+          description_key: string;
+          estimated_calories: number;
+          protein_g: number;
+          carbohydrates_g: number;
+          fat_g: number;
+          confidence: string;
+          created_at: string;
+        };
+        Insert: {
+          user_id: string;
+          description_key: string;
+          estimated_calories: number;
+          protein_g: number;
+          carbohydrates_g: number;
+          fat_g: number;
+          confidence: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["nutrition_estimates"]["Insert"]>;
+        Relationships: [];
+      };
     };
     Views: Record<string, never>;
-    Functions: Record<string, never>;
+    Functions: {
+      save_daily_log: {
+        Args: {
+          p_log_date: string;
+          p_update_weight: boolean;
+          p_weight_kg: number | null;
+          p_exercises?: Json | null;
+          p_foods?: Json | null;
+        };
+        Returns: Database["public"]["Tables"]["daily_logs"]["Row"];
+      };
+      consume_ai_quota: {
+        Args: { p_kind: string };
+        Returns: { allowed: boolean; used: number; daily_limit: number }[];
+      };
+    };
     Enums: Record<string, never>;
     CompositeTypes: Record<string, never>;
   };
