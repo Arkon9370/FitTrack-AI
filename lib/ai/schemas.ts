@@ -13,9 +13,8 @@ export const nutritionResponseSchema = {
       items: {
         type: Type.OBJECT,
         properties: {
-          name: { type: Type.STRING },
-          quantity: { type: Type.NUMBER },
-          unit: { type: Type.STRING },
+          index: { type: Type.INTEGER, description: "1-based index of the input item" },
+          name: { type: Type.STRING, maxLength: "150" },
           estimatedCalories: { type: Type.NUMBER },
           proteinGrams: { type: Type.NUMBER },
           carbohydrateGrams: { type: Type.NUMBER },
@@ -23,9 +22,17 @@ export const nutritionResponseSchema = {
           confidence: { type: Type.STRING, enum: ["low", "medium", "high"] },
         },
         required: [
+          "index",
           "name",
-          "quantity",
-          "unit",
+          "estimatedCalories",
+          "proteinGrams",
+          "carbohydrateGrams",
+          "fatGrams",
+          "confidence",
+        ],
+        propertyOrdering: [
+          "index",
+          "name",
           "estimatedCalories",
           "proteinGrams",
           "carbohydrateGrams",
@@ -34,18 +41,8 @@ export const nutritionResponseSchema = {
         ],
       },
     },
-    totalCalories: { type: Type.NUMBER },
-    totalProteinGrams: { type: Type.NUMBER },
-    totalCarbohydrateGrams: { type: Type.NUMBER },
-    totalFatGrams: { type: Type.NUMBER },
   },
-  required: [
-    "foods",
-    "totalCalories",
-    "totalProteinGrams",
-    "totalCarbohydrateGrams",
-    "totalFatGrams",
-  ],
+  required: ["foods"],
 };
 
 const exerciseSchema = {
@@ -93,7 +90,7 @@ export const weeklyPlanResponseSchema = {
     dailyCalorieTarget: { type: Type.NUMBER },
     summary: { type: Type.STRING },
     whyThisPlan: { type: Type.STRING },
-    days: { type: Type.ARRAY, items: daySchema },
+    days: { type: Type.ARRAY, items: daySchema, minItems: "7", maxItems: "7" },
   },
   required: ["weekGoal", "dailyCalorieTarget", "summary", "whyThisPlan", "days"],
 };
@@ -103,7 +100,9 @@ export const insightsResponseSchema = {
   properties: {
     insights: {
       type: Type.ARRAY,
-      items: { type: Type.STRING },
+      items: { type: Type.STRING, maxLength: "300" },
+      minItems: "1",
+      maxItems: "5",
       description: "3-5 short, data-grounded observations",
     },
   },

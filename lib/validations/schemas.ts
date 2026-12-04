@@ -61,18 +61,26 @@ export const ProgressInputSchema = z.object({
     .string()
     .refine(isISODate, "Invalid date")
     .refine((d) => d >= MIN_LOG_DATE, "Date is too far in the past"),
-  weightKg: z.coerce.number().min(25).max(350).nullable().optional(),
-  exercises: z.array(ExerciseSchema).max(20, "Too many exercises for one day"),
-  foods: z.array(FoodEntrySchema).max(30, "Too many food entries for one day"),
+  /** Omitted = keep the stored weight; null = clear it. */
+  weightKg: z.number().min(25, "Weight seems too low").max(350, "Weight seems too high").nullable().optional(),
+  /** Omitted = keep stored exercises; array (even empty) = replace. */
+  exercises: z.array(ExerciseSchema).max(20, "Too many exercises for one day").optional(),
+  /** Omitted = keep stored food; array (even empty) = replace. */
+  foods: z.array(FoodEntrySchema).max(30, "Too many food entries for one day").optional(),
 });
 export type ProgressInputValues = z.infer<typeof ProgressInputSchema>;
 
 // ---- AI structured output validation ----
+// Every string the model returns is length-bounded and every number range-
+// bounded: AI output is untrusted input that is stored and rendered.
+
+const aiText = (max: number) => z.string().trim().min(1).max(max);
+const aiTextList = (maxItems: number, maxLen: number) => z.array(aiText(maxLen)).max(maxItems);
 
 export const NutritionAnalysisItemSchema = z.object({
-  name: z.string(),
-  quantity: z.number(),
-  unit: z.string(),
+  /** 1-based position of the input item this estimate answers. */
+  index: z.number().int().min(1).max(30),
+  name: aiText(150),
   estimatedCalories: z.number().min(0).max(5000),
   proteinGrams: z.number().min(0).max(500),
   carbohydrateGrams: z.number().min(0).max(1000),
@@ -80,46 +88,52 @@ export const NutritionAnalysisItemSchema = z.object({
   confidence: ConfidenceSchema,
 });
 
+/** No totals: they are summed from the per-item values in code. */
 export const NutritionAnalysisSchema = z.object({
   foods: z.array(NutritionAnalysisItemSchema).max(30),
-  totalCalories: z.number().min(0),
-  totalProteinGrams: z.number().min(0),
-  totalCarbohydrateGrams: z.number().min(0),
-  totalFatGrams: z.number().min(0),
 });
 
 export const PlanExerciseSchema = z.object({
-  name: z.string(),
-  sets: z.number().nullable(),
-  reps: z.number().nullable(),
-  durationMinutes: z.number().nullable(),
+  name: aiText(100),
+  sets: z.number().int().min(0).max(20).nullable(),
+  reps: z.number().int().min(0).max(100).nullable(),
+  durationMinutes: z.number().min(0).max(240).nullable(),
   intensity: IntensitySchema,
 });
 
 export const WorkoutDaySchema = z.object({
-  day: z.string(),
+  day: aiText(40),
   workout: z.object({
-    focus: z.string(),
-    exercises: z.array(PlanExerciseSchema).max(15),
+    focus: aiText(100),
+    exercises: z.array(PlanExerciseSchema).max(12),
   }),
   meals: z.object({
-    breakfast: z.array(z.string()).max(10),
-    lunch: z.array(z.string()).max(10),
-    dinner: z.array(z.string()).max(10),
-    snacks: z.array(z.string()).max(10),
+    breakfast: aiTextList(6, 200),
+    lunch: aiTextList(6, 200),
+    dinner: aiTextList(6, 200),
+    snacks: aiTextList(6, 200),
   }),
 });
 
 export const WeeklyPlanSchema = z.object({
-  weekGoal: z.string(),
-  dailyCalorieTarget: z.number().min(CALORIE_TARGET_MIN).max(CALORIE_TARGET_MAX),
-  summary: z.string(),
-  whyThisPlan: z.string(),
-  days: z.array(WorkoutDaySchema).min(1).max(7),
+  weekGoal: aiText(200),
+  dailyCalorieTarget: z.number().min(0).max(20000), // replaced by the computed target
+  summary: aiText(1000),
+  whyThisPlan: aiText(1500),
+  days: z.array(WorkoutDaySchema).length(7, "A plan must have exactly 7 days"),
+});
+
+/** Shape stored in fitness_plans: target already overwritten with the computed one. */
+export const StoredWeeklyPlanSchema = WeeklyPlanSchema.extend({
+  dailyCalorieTarget: z.number().int().min(CALORIE_TARGET_MIN).max(CALORIE_TARGET_MAX),
+});
+
+export const InsightsResponseSchema = z.object({
+  insights: z.array(aiText(300)).min(1).max(5),
 });
 
 export const FitnessPlanSchema = z.object({
   goal: z.string(),
   calorieTarget: z.number().int().min(CALORIE_TARGET_MIN).max(CALORIE_TARGET_MAX),
-  planJson: WeeklyPlanSchema,
+  planJson: StoredWeeklyPlanSchema,
 });

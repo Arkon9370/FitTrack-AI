@@ -85,12 +85,21 @@ export interface FitnessPlan {
   createdAt: string;
 }
 
+/** Everything stored for one calendar day. */
+export interface DayEntry {
+  date: string;
+  dailyLog: DailyLog | null;
+  exercises: Exercise[];
+  foods: FoodEntry[];
+  totals: { calories: number; proteinG: number; carbohydratesG: number; fatG: number };
+}
+
 // ---- AI structured output shapes ----
 
 export interface NutritionAnalysisItem {
+  /** 1-based input position this estimate answers (verified in code). */
+  index: number;
   name: string;
-  quantity: number;
-  unit: string;
   estimatedCalories: number;
   proteinGrams: number;
   carbohydrateGrams: number;
@@ -98,12 +107,9 @@ export interface NutritionAnalysisItem {
   confidence: Confidence;
 }
 
+/** Per-item estimates only — totals are always summed in code. */
 export interface NutritionAnalysis {
   foods: NutritionAnalysisItem[];
-  totalCalories: number;
-  totalProteinGrams: number;
-  totalCarbohydrateGrams: number;
-  totalFatGrams: number;
 }
 
 export interface PlanExercise {
@@ -157,11 +163,15 @@ export interface FoodInput {
   unit: string;
 }
 
+/**
+ * POST /api/progress body. Omitted field = keep what is stored;
+ * `weightKg: null` / empty arrays = intentional removal.
+ */
 export interface ProgressInput {
   logDate: string;
   weightKg?: number | null;
-  exercises: ExerciseInput[];
-  foods: FoodInput[];
+  exercises?: ExerciseInput[];
+  foods?: FoodInput[];
 }
 
 export const ACTIVITY_LEVEL_LABELS: Record<ActivityLevel, string> = {

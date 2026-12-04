@@ -62,58 +62,62 @@ describe("ProgressInputSchema", () => {
 });
 
 describe("NutritionAnalysisSchema", () => {
+  const egg = {
+    index: 1,
+    name: "Egg",
+    estimatedCalories: 156,
+    proteinGrams: 12.6,
+    carbohydrateGrams: 1.2,
+    fatGrams: 10.6,
+    confidence: "high",
+  };
+
   it("validates a well-formed AI response", () => {
-    const result = NutritionAnalysisSchema.safeParse({
-      foods: [
-        {
-          name: "Egg",
-          quantity: 2,
-          unit: "pieces",
-          estimatedCalories: 156,
-          proteinGrams: 12.6,
-          carbohydrateGrams: 1.2,
-          fatGrams: 10.6,
-          confidence: "high",
-        },
-      ],
-      totalCalories: 156,
-      totalProteinGrams: 12.6,
-      totalCarbohydrateGrams: 1.2,
-      totalFatGrams: 10.6,
-    });
-    expect(result.success).toBe(true);
+    expect(NutritionAnalysisSchema.safeParse({ foods: [egg] }).success).toBe(true);
   });
 
   it("rejects a response with an invalid confidence value", () => {
-    const result = NutritionAnalysisSchema.safeParse({
-      foods: [
-        {
-          name: "Egg",
-          quantity: 2,
-          unit: "pieces",
-          estimatedCalories: 156,
-          proteinGrams: 12.6,
-          carbohydrateGrams: 1.2,
-          fatGrams: 10.6,
-          confidence: "extremely-sure",
-        },
-      ],
-      totalCalories: 156,
-      totalProteinGrams: 12.6,
-      totalCarbohydrateGrams: 1.2,
-      totalFatGrams: 10.6,
-    });
-    expect(result.success).toBe(false);
+    expect(NutritionAnalysisSchema.safeParse({ foods: [{ ...egg, confidence: "extremely-sure" }] }).success).toBe(false);
   });
 
   it("rejects negative calories (malformed/hallucinated output)", () => {
-    const result = NutritionAnalysisSchema.safeParse({
-      foods: [],
-      totalCalories: -50,
-      totalProteinGrams: 0,
-      totalCarbohydrateGrams: 0,
-      totalFatGrams: 0,
-    });
-    expect(result.success).toBe(false);
+    expect(NutritionAnalysisSchema.safeParse({ foods: [{ ...egg, estimatedCalories: -50 }] }).success).toBe(false);
+  });
+
+  it("rejects oversized strings from the model", () => {
+    expect(NutritionAnalysisSchema.safeParse({ foods: [{ ...egg, name: "x".repeat(151) }] }).success).toBe(false);
+  });
+});
+
+describe("ProgressInputSchema — keep vs replace semantics", () => {
+  it("allows omitting weight, exercises and foods (keep stored values)", () => {
+    const r = ProgressInputSchema.safeParse({ logDate: "2026-08-20" });
+    expect(r.success).toBe(true);
+    expect(r.data).not.toHaveProperty("weightKg");
+    expect(r.data).not.toHaveProperty("foods");
+  });
+  it("accepts an explicit null weight (clear) and empty arrays (remove all)", () => {
+    const r = ProgressInputSchema.safeParse({ logDate: "2026-08-20", weightKg: null, exercises: [], foods: [] });
+    expect(r.success).toBe(true);
+    expect(r.data?.weightKg).toBeNull();
+  });
+  it("rejects impossible calendar dates and dates before 2000", () => {
+    expect(ProgressInputSchema.safeParse({ logDate: "2026-02-30" }).success).toBe(false);
+    expect(ProgressInputSchema.safeParse({ logDate: "1999-12-31" }).success).toBe(false);
+  });
+  it("bounds free text", () => {
+    expect(ProgressInputSchema.safeParse({ logDate: "2026-08-20", foods: [{ foodName: "x".repeat(151), quantity: 1, unit: "cup" }] }).success).toBe(false);
+  });
+});
+
+describe("ProfileSchema — timezone and display name", () => {
+  const base = { age: 28, gender: "female", heightCm: 165, currentWeightKg: 62, targetWeightKg: 58, activityLevel: "moderately_active", fitnessGoal: "lose_weight" };
+  it("accepts a valid IANA zone and rejects an invalid one", () => {
+    expect(ProfileSchema.safeParse({ ...base, timezone: "Asia/Kolkata" }).success).toBe(true);
+    expect(ProfileSchema.safeParse({ ...base, timezone: "Moon/Base" }).success).toBe(false);
+  });
+  it("limits display name length", () => {
+    expect(ProfileSchema.safeParse({ ...base, displayName: "Arka" }).success).toBe(true);
+    expect(ProfileSchema.safeParse({ ...base, displayName: "x".repeat(51) }).success).toBe(false);
   });
 });
