@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient, getAuthenticatedUser } from "@/lib/supabase/server";
 import { FoodEntrySchema } from "@/lib/validations/schemas";
-import { foodKey, sumNutrition } from "@/lib/calculations/nutrition";
+import { nutritionCacheKey, sumNutrition } from "@/lib/calculations/nutrition";
 import { resolveFoodNutrition } from "@/lib/server/nutrition";
 
 export const maxDuration = 60;
@@ -41,12 +41,13 @@ export async function POST(request: Request) {
 
   const fresh = resolution.foods.filter((f) => f.source === "ai");
   if (fresh.length > 0) {
+    const keys = await Promise.all(fresh.map(nutritionCacheKey));
     const rows = new Map(
-      fresh.map((f) => [
-        foodKey(f),
+      fresh.map((f, i) => [
+        keys[i],
         {
           user_id: user.id,
-          description_key: foodKey(f),
+          description_key: keys[i],
           estimated_calories: f.estimatedCalories,
           protein_g: f.proteinG,
           carbohydrates_g: f.carbohydratesG,

@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { ProgressInputSchema } from "@/lib/validations/schemas";
 import { fetchJson } from "@/lib/http";
-import { formatISODate } from "@/lib/dates";
+import { formatISODate, isISODate } from "@/lib/dates";
 import { sumNutrition, foodKey } from "@/lib/calculations/nutrition";
 import type { Confidence, DayEntry, ExerciseInput, FoodInput, Intensity } from "@/types";
 import styles from "./ProgressForm.module.css";
@@ -114,8 +114,26 @@ export function ProgressForm({ day, today }: ProgressFormProps) {
   const allEstimated = filledFoodCount > 0 && currentEstimates.length === filledFoodCount;
   const totals = sumNutrition(currentEstimates);
 
-  function changeDate(date: string) {
-    if (!date || date === day.date) return;
+  // The date field is a draft: typing "12" would otherwise jump to the 1st
+  // after the first key. Switch days only on Enter or when leaving the field,
+  // and never drop unsaved edits without asking.
+  const [dateDraft, setDateDraft] = useState(day.date);
+  const formState = (w: string, ex: ExerciseInput[], fs: FoodRow[]) =>
+    JSON.stringify({ w, ex, fs: fs.map((f) => [f.foodName, f.quantity, f.unit]) });
+  const isDirty = () => formState(weightKg, exercises, foods) !== formState(initial.weightKg, initial.exercises, initial.foods);
+
+  function commitDate() {
+    const date = dateDraft;
+    if (!isISODate(date) || date === day.date) return;
+    if (date > today) {
+      setError("You can't log a day that hasn't happened yet.");
+      setDateDraft(day.date);
+      return;
+    }
+    if (isDirty() && !window.confirm("Switch days? Your unsaved changes on this day will be lost.")) {
+      setDateDraft(day.date);
+      return;
+    }
     router.push(`/progress/new?date=${date}`);
   }
 
@@ -244,9 +262,16 @@ export function ProgressForm({ day, today }: ProgressFormProps) {
             type="date"
             required
             max={today}
-            value={day.date}
-            hint={isExisting ? "Changing the date opens that day" : undefined}
-            onChange={(e) => changeDate(e.target.value)}
+            value={dateDraft}
+            hint="Pick a date, then press Enter or move on to open that day"
+            onChange={(e) => setDateDraft(e.target.value)}
+            onBlur={commitDate}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                commitDate();
+              }
+            }}
           />
           <Input
             label="Weight (kg)"

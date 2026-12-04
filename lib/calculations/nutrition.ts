@@ -56,6 +56,16 @@ export function foodKey(f: { foodName: string; quantity: number; unit: string })
   return `${qty}|${unit}|${name}`.slice(0, 200);
 }
 
+/**
+ * Key for the server-side preview cache: a SHA-256 of foodKey, so arbitrary
+ * food text (quotes, commas, parentheses) never reaches a PostgREST filter.
+ */
+export async function nutritionCacheKey(f: { foodName: string; quantity: number; unit: string }): Promise<string> {
+  const bytes = new TextEncoder().encode(foodKey(f));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 /** MET-based calories for one logged exercise (0 when neither duration nor sets×reps is given). */
 export function exerciseCalories(
   ex: { intensity: Intensity; durationMinutes?: number | null; sets?: number | null; reps?: number | null },

@@ -160,3 +160,30 @@ test("layout fits the viewport without horizontal scrolling", async ({ page }, t
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
 });
+
+test("typing a date does not jump days mid-entry or drop unsaved food", async ({ page }, testInfo) => {
+  await newUser(page, testInfo, "datefield");
+  await page.goto("/progress/new");
+  await fillFood(page, 1, "Apple", "1", "piece(s)");
+  const date = page.getByLabel("Date");
+  const before = await date.inputValue();
+
+  // Editing the field alone must not navigate (regression: every keystroke opened a day).
+  await date.fill("2026-01-01");
+  await page.waitForTimeout(800);
+  await expect(page).toHaveURL(/\/progress\/new$/);
+  await expect(page.getByRole("group", { name: "Food 1" }).getByLabel("Food name")).toHaveValue("Apple");
+
+  // Committing with unsaved edits asks first; dismissing keeps everything.
+  page.once("dialog", (d) => d.dismiss());
+  await date.press("Enter");
+  await expect(page).toHaveURL(/\/progress\/new$/);
+  await expect(date).toHaveValue(before);
+  await expect(page.getByRole("group", { name: "Food 1" }).getByLabel("Food name")).toHaveValue("Apple");
+
+  // Accepting opens that day.
+  await date.fill("2026-01-01");
+  page.once("dialog", (d) => d.accept());
+  await date.press("Enter");
+  await expect(page).toHaveURL(/date=2026-01-01$/);
+});

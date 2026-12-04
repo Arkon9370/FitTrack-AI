@@ -166,9 +166,35 @@ describe("POST /api/progress — re-saving a day (regressions)", () => {
   });
 
   it("a newer logged weight updates the profile's current weight", async () => {
-    await post({ logDate: "2026-11-25", weightKg: 60.4 });
+    await db.admin("update public.profiles set updated_at = now() - interval '30 days' where user_id = $1", [user]);
+    await post({ logDate: todayInTimeZone("Asia/Kolkata"), weightKg: 60.4 });
     const { rows } = await db.admin<{ w: number }>("select current_weight_kg w from public.profiles where user_id = $1", [user]);
     expect(rows[0].w).toBe(60.4);
+  });
+});
+
+describe("robustness (review findings)", () => {
+  it("a database error in the quota check still saves weight and exercises", async () => {
+    await post({ logDate: D, weightKg: 61.5, exercises: [RUN], foods: [RICE] });
+    await db.admin("alter table public.ai_limits rename to ai_limits_tmp");
+    try {
+      const r = await post({ logDate: D, weightKg: 60, exercises: [SQUATS], foods: [RICE, { foodName: "Apple", quantity: 1, unit: "piece(s)" }] });
+      expect(r.status).toBe(200);
+      expect(r.body.foodSaved).toBe(false);
+      expect(r.body.dailyLog).toMatchObject({ weightKg: 60, caloriesConsumed: 205 });
+      expect(r.body.exercises.map((e: { exerciseName: string }) => e.exerciseName)).toEqual(["Squats"]);
+    } finally {
+      await db.admin("alter table public.ai_limits_tmp rename to ai_limits");
+    }
+  });
+
+  it("previewed foods with quotes, commas and parentheses are reused on save", async () => {
+    const tricky = { foodName: 'Ben & Jerry\'s "Half Baked", (pint)', quantity: 1, unit: "serving" };
+    expect((await PREVIEW(jsonRequest("/api/nutrition", "POST", { foods: [tricky] }))).status).toBe(200);
+    expect(mockAI.calls.analyzeNutrition).toBe(1);
+    const r = await post({ logDate: D, foods: [tricky] });
+    expect(r.body.foodSaved).toBe(true);
+    expect(mockAI.calls.analyzeNutrition).toBe(1);
   });
 });
 

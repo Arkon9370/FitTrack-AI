@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
 import type { Confidence } from "@/types";
 import { getAIProvider, AIProviderError } from "@/lib/ai";
-import { foodKey, normalizeNutrition, type FoodNutrition } from "@/lib/calculations/nutrition";
+import { foodKey, normalizeNutrition, nutritionCacheKey, type FoodNutrition } from "@/lib/calculations/nutrition";
 import { consumeAIQuota, quotaExceededMessage } from "./quota";
 
 export interface FoodLine {
@@ -70,7 +70,8 @@ export async function resolveFoodNutrition(
     };
   });
 
-  const missingKeys = [...new Set(lines.filter((_, i) => !result[i]).map(foodKey))];
+  const cacheKeys = await Promise.all(lines.map(nutritionCacheKey));
+  const missingKeys = [...new Set(cacheKeys.filter((_, i) => !result[i]))];
   if (missingKeys.length > 0) {
     const { data: previews, error } = await supabase
       .from("nutrition_estimates")
@@ -83,7 +84,7 @@ export async function resolveFoodNutrition(
     const byKey = new Map((previews ?? []).map((p) => [p.description_key, p]));
     lines.forEach((line, i) => {
       if (result[i]) return;
-      const p = byKey.get(foodKey(line));
+      const p = byKey.get(cacheKeys[i]);
       if (!p) return;
       result[i] = {
         ...line,
@@ -102,7 +103,15 @@ export async function resolveFoodNutrition(
   const todo = lines.map((line, i) => ({ line, i })).filter(({ i }) => !result[i]);
   if (todo.length === 0) return { ok: true, foods: result as ResolvedFood[], aiItems: 0 };
 
-  const quota = await consumeAIQuota(supabase, "nutrition");
+  // Any failure from here on (quota check, provider setup, the AI itself) is
+  // reported as "food not estimated" so the caller can still save the rest.
+  let quota;
+  try {
+    quota = await consumeAIQuota(supabase, "nutrition");
+  } catch (err) {
+    console.error("[nutrition] quota check failed", err);
+    return { ok: false, reason: "ai_error", message: "Food estimates are unavailable right now.", status: 503 };
+  }
   if (!quota.allowed) {
     return { ok: false, reason: "quota_exceeded", message: quotaExceededMessage("nutrition", quota.limit), status: 429 };
   }
@@ -128,7 +137,8 @@ export async function resolveFoodNutrition(
       console.error(`[nutrition] AI ${err.kind}: ${err.detail ?? ""}`);
       return { ok: false, reason: "ai_error", message: err.message, status: err.kind === "rate_limited" ? 429 : 502 };
     }
-    throw err;
+    console.error("[nutrition] unexpected AI failure", err);
+    return { ok: false, reason: "ai_error", message: "Food estimates are unavailable right now.", status: 503 };
   }
   return { ok: true, foods: result as ResolvedFood[], aiItems: todo.length };
 }

@@ -49,7 +49,11 @@ export function WeightChart({
             <XAxis dataKey="date" tick={{ fontSize: 12, fill: "var(--color-ink-muted)" }} />
             <YAxis
               tick={{ fontSize: 12, fill: "var(--color-ink-muted)" }}
-              domain={["dataMin - 2", "dataMax + 2"]}
+              // Always include the target so its reference line is visible.
+              domain={[
+                (dataMin: number) => Math.floor(Math.min(dataMin, targetWeightKg) - 2),
+                (dataMax: number) => Math.ceil(Math.max(dataMax, targetWeightKg) + 2),
+              ]}
             />
             <Tooltip
               contentStyle={{

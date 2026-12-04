@@ -202,17 +202,13 @@ export async function DELETE(request: Request) {
   if (!isISODate(date)) return json({ error: "Invalid date" }, 400);
 
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("daily_logs")
-    .delete()
-    .eq("user_id", user.id)
-    .eq("log_date", date)
-    .select("id");
+  // RPC so the profile's current weight is resynced in the same transaction.
+  const { data: deleted, error } = await supabase.rpc("delete_daily_log", { p_log_date: date });
 
   if (error) {
     console.error("[progress] DELETE", error);
     return json({ error: "Failed to delete that day." }, 500);
   }
-  if (!data || data.length === 0) return json({ error: "Nothing is logged for that day." }, 404);
+  if (!deleted) return json({ error: "Nothing is logged for that day." }, 404);
   return json({ deleted: true, date });
 }

@@ -226,6 +226,10 @@ export interface Database {
         };
         Returns: Database["public"]["Tables"]["daily_logs"]["Row"];
       };
+      delete_daily_log: {
+        Args: { p_log_date: string };
+        Returns: boolean;
+      };
       consume_ai_quota: {
         Args: { p_kind: string };
         Returns: { allowed: boolean; used: number; daily_limit: number }[];

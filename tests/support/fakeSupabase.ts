@@ -209,7 +209,11 @@ export function fakeSupabase(db: TestDb, userId: string | null): FakeSupabase {
       const call = `public.${ident(fn)}(${entries.map(([k], i) => `${ident(k)} => $${i + 1}`).join(", ")})`;
       try {
         const rows = (await db.as(userId, (q) => q<Row>(`select * from ${call}`, params))).rows;
-        return { data: SET_RETURNING.has(fn) ? rows : rows[0] ?? null, error: null };
+        if (SET_RETURNING.has(fn)) return { data: rows, error: null };
+        const row = rows[0] ?? null;
+        // Scalar-returning functions come back from PostgREST as the bare value.
+        const keys = row ? Object.keys(row) : [];
+        return { data: keys.length === 1 && keys[0] === fn ? row![fn] : row, error: null };
       } catch (err) {
         const e = err as { message: string; code?: string };
         return { data: null, error: { message: e.message, code: e.code } };
