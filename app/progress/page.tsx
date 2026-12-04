@@ -1,8 +1,8 @@
-import { redirect } from "next/navigation";
+import Link from "next/link";
 import { Plus } from "lucide-react";
-import { getAuthenticatedUser, createClient } from "@/lib/supabase/server";
-import { mapDailyLog, mapProfile } from "@/lib/mappers";
-import { daysAgoISODate } from "@/lib/dates";
+import { requireProfile, DataLoadError } from "@/lib/supabase/queries";
+import { mapDailyLog } from "@/lib/mappers";
+import { addDays, formatISODate, todayInTimeZone } from "@/lib/dates";
 import { CalorieChart } from "@/components/charts/CalorieChart";
 import { WeightChart } from "@/components/charts/WeightChart";
 import { Card } from "@/components/ui/Card";
@@ -11,26 +11,19 @@ import { EmptyState } from "@/components/ui/Loading";
 import styles from "./progress.module.css";
 
 export default async function ProgressPage() {
-  const user = await getAuthenticatedUser();
-  if (!user) redirect("/login");
+  const { user, supabase, profile } = await requireProfile();
+  const today = todayInTimeZone(profile.timezone);
 
-  const supabase = await createClient();
-  const { data: profileRow } = await supabase
-    .from("profiles")
-    .select("*")
-    .eq("user_id", user.id)
-    .maybeSingle();
-  if (!profileRow) redirect("/onboarding");
-  const profile = mapProfile(profileRow);
-
-  const since = daysAgoISODate(30);
-  const { data: logRows } = await supabase
+  const { data: logRows, error } = await supabase
     .from("daily_logs")
     .select("*")
     .eq("user_id", user.id)
-    .gte("log_date", since)
+    .gte("log_date", addDays(today, -29))
+    .lte("log_date", today)
     .order("log_date", { ascending: false });
+  if (error) throw new DataLoadError("daily logs", error);
   const dailyLogs = (logRows || []).map(mapDailyLog);
+  const ascending = [...dailyLogs].reverse();
 
   return (
     <div className={`container ${styles.wrap}`}>
@@ -45,8 +38,8 @@ export default async function ProgressPage() {
       </div>
 
       <div className={styles.chartsGrid}>
-        <CalorieChart dailyLogs={[...dailyLogs].reverse()} />
-        <WeightChart dailyLogs={[...dailyLogs].reverse()} targetWeightKg={profile.targetWeightKg} />
+        <CalorieChart dailyLogs={ascending} today={today} />
+        <WeightChart dailyLogs={ascending} targetWeightKg={profile.targetWeightKg} />
       </div>
 
       <Card className={styles.historyCard}>
@@ -60,19 +53,17 @@ export default async function ProgressPage() {
         ) : (
           <ul className={styles.historyList}>
             {dailyLogs.map((log) => (
-              <li key={log.id} className={styles.historyRow}>
-                <span className={styles.historyDate}>
-                  {new Date(log.logDate).toLocaleDateString(undefined, {
-                    weekday: "short",
-                    month: "short",
-                    day: "numeric",
-                  })}
-                </span>
-                <span className={styles.historyStat}>
-                  {log.weightKg !== null ? `${log.weightKg} kg` : "—"}
-                </span>
-                <span className={styles.historyStat}>{log.caloriesConsumed} kcal in</span>
-                <span className={styles.historyStat}>{log.caloriesBurned} kcal out</span>
+              <li key={log.id}>
+                <Link href={`/progress/${log.logDate}`} className={styles.historyRow}>
+                  <span className={styles.historyDate}>
+                    {formatISODate(log.logDate, { weekday: "short", month: "short", day: "numeric" })}
+                  </span>
+                  <span className={styles.historyStat}>
+                    {log.weightKg !== null ? `${log.weightKg} kg` : "—"}
+                  </span>
+                  <span className={styles.historyStat}>{log.caloriesConsumed} kcal in</span>
+                  <span className={styles.historyStat}>{log.caloriesBurned} kcal out</span>
+                </Link>
               </li>
             ))}
           </ul>

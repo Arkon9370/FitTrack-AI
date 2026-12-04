@@ -13,6 +13,7 @@ import {
   ReferenceLine,
 } from "recharts";
 import type { DailyLog } from "@/types";
+import { formatISODate } from "@/lib/dates";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/Loading";
 import styles from "./Charts.module.css";
@@ -29,7 +30,7 @@ export function WeightChart({
       dailyLogs
         .filter((l) => l.weightKg !== null)
         .map((l) => ({
-          date: formatShortDate(l.logDate),
+          date: formatISODate(l.logDate),
           Weight: l.weightKg,
         })),
     [dailyLogs]
@@ -75,9 +76,4 @@ export function WeightChart({
       )}
     </Card>
   );
-}
-
-function formatShortDate(iso: string): string {
-  const d = new Date(iso);
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }

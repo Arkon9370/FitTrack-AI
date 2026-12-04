@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CALORIE_TARGET_MAX, CALORIE_TARGET_MIN } from "@/lib/calculations/calories";
+import { isISODate, isValidTimeZone, MIN_LOG_DATE } from "@/lib/dates";
 
 export const GenderSchema = z.enum(["male", "female", "other"]);
 
@@ -30,6 +31,14 @@ export const ProfileSchema = z.object({
   targetWeightKg: z.coerce.number().min(25, "Weight seems too low").max(350, "Weight seems too high"),
   activityLevel: ActivityLevelSchema,
   fitnessGoal: FitnessGoalSchema,
+  /** Omitted on update = keep the stored zone. */
+  timezone: z.string().refine(isValidTimeZone, "Choose a valid time zone").optional(),
+  /** Empty string clears it. */
+  displayName: z
+    .string()
+    .trim()
+    .max(50, "Keep it under 50 characters")
+    .optional(),
 });
 export type ProfileFormValues = z.infer<typeof ProfileSchema>;
 
@@ -48,7 +57,10 @@ export const FoodEntrySchema = z.object({
 });
 
 export const ProgressInputSchema = z.object({
-  logDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date"),
+  logDate: z
+    .string()
+    .refine(isISODate, "Invalid date")
+    .refine((d) => d >= MIN_LOG_DATE, "Date is too far in the past"),
   weightKg: z.coerce.number().min(25).max(350).nullable().optional(),
   exercises: z.array(ExerciseSchema).max(20, "Too many exercises for one day"),
   foods: z.array(FoodEntrySchema).max(30, "Too many food entries for one day"),

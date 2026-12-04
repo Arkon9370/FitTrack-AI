@@ -3,7 +3,7 @@ import { createClient, getAuthenticatedUser } from "@/lib/supabase/server";
 import type { Database } from "@/types/database";
 import { mapFitnessPlan, mapProfile } from "@/lib/mappers";
 import { calorieTargetForProfile } from "@/lib/calculations/calories";
-import { getWeekBounds, daysAgoISODate } from "@/lib/dates";
+import { addDays, getWeekBounds, todayInTimeZone } from "@/lib/dates";
 import { aiProvider, AIProviderError } from "@/lib/ai";
 import { ACTIVITY_LEVEL_LABELS, FITNESS_GOAL_LABELS } from "@/types";
 
@@ -45,7 +45,26 @@ export async function POST(request: Request) {
   const force = body?.force === true;
 
   const supabase = await createClient();
-  const { weekStart, weekEnd } = getWeekBounds();
+
+  const { data: profileRow, error: profileError } = await supabase
+    .from("profiles")
+    .select("*")
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (profileError) {
+    console.error("fitness-plan profile error", profileError);
+    return NextResponse.json({ error: "Failed to load your profile." }, { status: 500 });
+  }
+  if (!profileRow) {
+    return NextResponse.json(
+      { error: "Complete your profile before generating a plan." },
+      { status: 400 }
+    );
+  }
+  const profile = mapProfile(profileRow);
+  const today = todayInTimeZone(profile.timezone);
+  const { weekStart, weekEnd } = getWeekBounds(today);
 
   if (!force) {
     const { data: existing } = await supabase
@@ -60,24 +79,10 @@ export async function POST(request: Request) {
     }
   }
 
-  const { data: profileRow, error: profileError } = await supabase
-    .from("profiles")
-    .select("*")
-    .eq("user_id", user.id)
-    .maybeSingle();
-
-  if (profileError || !profileRow) {
-    return NextResponse.json(
-      { error: "Complete your profile before generating a plan." },
-      { status: 400 }
-    );
-  }
-  const profile = mapProfile(profileRow);
-
   const { target: calorieTarget } = calorieTargetForProfile(profile, profile.currentWeightKg);
 
   // Pull ~14 days of history for context.
-  const since = daysAgoISODate(14);
+  const since = addDays(today, -13);
   const { data: logs } = await supabase
     .from("daily_logs")
     .select("id, log_date, weight_kg")

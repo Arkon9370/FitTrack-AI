@@ -24,6 +24,8 @@ export interface Database {
           target_weight_kg: number;
           activity_level: string;
           fitness_goal: string;
+          timezone: string;
+          display_name: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -37,6 +39,8 @@ export interface Database {
           target_weight_kg: number;
           activity_level: string;
           fitness_goal: string;
+          timezone?: string;
+          display_name?: string | null;
           created_at?: string;
           updated_at?: string;
         };

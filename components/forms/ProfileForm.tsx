@@ -1,12 +1,14 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { ProfileSchema, type ProfileFormValues } from "@/lib/validations/schemas";
 import { ACTIVITY_LEVEL_LABELS, FITNESS_GOAL_LABELS } from "@/types";
 import type { Profile } from "@/types";
 import { Input, Select } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
+import { fetchJson } from "@/lib/http";
+import { DEFAULT_TIME_ZONE, resolveTimeZone } from "@/lib/dates";
 import styles from "./ProfileForm.module.css";
 
 const activityOptions = Object.entries(ACTIVITY_LEVEL_LABELS).map(([value, label]) => ({
@@ -19,6 +21,27 @@ const genderOptions = [
   { value: "male", label: "Male" },
   { value: "other", label: "Other" },
 ];
+
+function detectTimeZone(): string {
+  try {
+    return resolveTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  } catch {
+    return DEFAULT_TIME_ZONE;
+  }
+}
+
+function timeZoneOptions(current: string) {
+  let zones: string[] = [];
+  try {
+    zones = Intl.supportedValuesOf("timeZone");
+  } catch {
+    zones = [];
+  }
+  const all = Array.from(new Set([current, DEFAULT_TIME_ZONE, ...zones])).sort();
+  return all.map((z) => ({ value: z, label: z.replaceAll("_", " ") }));
+}
+
+const noopSubscribe = () => () => {};
 
 interface ProfileFormProps {
   existingProfile?: Profile | null;
@@ -35,7 +58,12 @@ export function ProfileForm({ existingProfile, mode }: ProfileFormProps) {
     targetWeightKg: existingProfile?.targetWeightKg?.toString() ?? "",
     activityLevel: existingProfile?.activityLevel ?? "moderately_active",
     fitnessGoal: existingProfile?.fitnessGoal ?? "improve_fitness",
+    displayName: existingProfile?.displayName ?? "",
+    // The browser zone is only known on the client; the select is rendered
+    // after hydration (see `mounted`) so server and client markup match.
+    timezone: existingProfile?.timezone ?? (typeof window === "undefined" ? DEFAULT_TIME_ZONE : detectTimeZone()),
   });
+  const mounted = useSyncExternalStore(noopSubscribe, () => true, () => false);
   const [errors, setErrors] = useState<Partial<Record<keyof ProfileFormValues, string>>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -61,7 +89,7 @@ export function ProfileForm({ existingProfile, mode }: ProfileFormProps) {
     setErrors({});
     setLoading(true);
 
-    const res = await fetch("/api/profile", {
+    const res = await fetchJson("/api/profile", {
       method: mode === "onboarding" ? "POST" : "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(parsed.data),
@@ -69,8 +97,7 @@ export function ProfileForm({ existingProfile, mode }: ProfileFormProps) {
 
     setLoading(false);
     if (!res.ok) {
-      const body = await res.json().catch(() => null);
-      setSubmitError(body?.error || "Something went wrong saving your profile. Please try again.");
+      setSubmitError(res.error);
       return;
     }
 
@@ -85,6 +112,16 @@ export function ProfileForm({ existingProfile, mode }: ProfileFormProps) {
           {submitError}
         </div>
       ) : null}
+
+      <Input
+        label="Display name"
+        hint="Optional — used to greet you on the dashboard"
+        autoComplete="nickname"
+        maxLength={50}
+        value={values.displayName}
+        error={errors.displayName}
+        onChange={(e) => update("displayName", e.target.value)}
+      />
 
       <div className={styles.row}>
         <Input
@@ -160,6 +197,18 @@ export function ProfileForm({ existingProfile, mode }: ProfileFormProps) {
         value={values.fitnessGoal}
         onChange={(e) => update("fitnessGoal", e.target.value)}
       />
+
+      {mounted ? (
+        <Select
+          label="Time zone"
+          hint="Decides which calendar day your logs belong to"
+          required
+          options={timeZoneOptions(values.timezone)}
+          value={values.timezone}
+          error={errors.timezone}
+          onChange={(e) => update("timezone", e.target.value)}
+        />
+      ) : null}
 
       <Button type="submit" size="lg" fullWidth isLoading={loading}>
         {mode === "onboarding" ? "Complete profile" : "Save changes"}

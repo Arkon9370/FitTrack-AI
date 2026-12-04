@@ -30,6 +30,9 @@ export interface Profile {
   targetWeightKg: number;
   activityLevel: ActivityLevel;
   fitnessGoal: FitnessGoal;
+  /** IANA time zone; decides the user's "today" and week bounds. */
+  timezone: string;
+  displayName: string | null;
   createdAt: string;
   updatedAt: string;
 }

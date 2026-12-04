@@ -1,4 +1,5 @@
 import type { Database } from "@/types/database";
+import { resolveTimeZone } from "@/lib/dates";
 import type {
   DailyLog,
   Exercise,
@@ -25,6 +26,8 @@ export function mapProfile(row: ProfileRow): Profile {
     targetWeightKg: Number(row.target_weight_kg),
     activityLevel: row.activity_level as Profile["activityLevel"],
     fitnessGoal: row.fitness_goal as Profile["fitnessGoal"],
+    timezone: resolveTimeZone(row.timezone),
+    displayName: row.display_name ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

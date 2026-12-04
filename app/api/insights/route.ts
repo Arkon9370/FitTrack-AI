@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient, getAuthenticatedUser } from "@/lib/supabase/server";
 import { mapProfile } from "@/lib/mappers";
-import { daysAgoISODate } from "@/lib/dates";
+import { addDays, todayInTimeZone } from "@/lib/dates";
 import { aiProvider, AIProviderError } from "@/lib/ai";
 import { FITNESS_GOAL_LABELS } from "@/types";
 
@@ -23,7 +23,8 @@ export async function GET() {
     .eq("user_id", user.id)
     .maybeSingle();
 
-  const since = daysAgoISODate(14);
+  const today = todayInTimeZone(profileRow ? mapProfile(profileRow).timezone : "UTC");
+  const since = addDays(today, -13);
   const { data: logs, error } = await supabase
     .from("daily_logs")
     .select("log_date, weight_kg, calories_consumed, calories_burned")

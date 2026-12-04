@@ -1,32 +1,23 @@
-import { redirect } from "next/navigation";
-import { getAuthenticatedUser, createClient } from "@/lib/supabase/server";
+import { requireProfile, DataLoadError } from "@/lib/supabase/queries";
 import { mapFitnessPlan } from "@/lib/mappers";
-import { getWeekBounds } from "@/lib/dates";
+import { getWeekBounds, todayInTimeZone } from "@/lib/dates";
 import { PlanCard } from "@/components/plans/PlanCard";
 import { GeneratePlanButton } from "@/components/plans/GeneratePlanButton";
 import { EmptyState } from "@/components/ui/Loading";
 import styles from "./plans.module.css";
 
 export default async function PlansPage() {
-  const user = await getAuthenticatedUser();
-  if (!user) redirect("/login");
+  const { user, supabase, profile } = await requireProfile();
 
-  const supabase = await createClient();
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("id")
-    .eq("user_id", user.id)
-    .maybeSingle();
-  if (!profile) redirect("/onboarding");
-
-  const { data: planRows } = await supabase
+  const { data: planRows, error } = await supabase
     .from("fitness_plans")
     .select("*")
     .eq("user_id", user.id)
-    .order("created_at", { ascending: false });
+    .order("week_start", { ascending: false });
+  if (error) throw new DataLoadError("plans", error);
   const plans = (planRows || []).map(mapFitnessPlan);
 
-  const { weekStart } = getWeekBounds();
+  const { weekStart } = getWeekBounds(todayInTimeZone(profile.timezone));
   const hasCurrentWeekPlan = plans.some((p) => p.weekStart === weekStart);
 
   return (

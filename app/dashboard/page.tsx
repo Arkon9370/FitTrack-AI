@@ -1,9 +1,8 @@
-import { redirect } from "next/navigation";
 import { Flame, Scale, Target, UtensilsCrossed, Dumbbell, ArrowRight } from "lucide-react";
-import { getAuthenticatedUser, createClient } from "@/lib/supabase/server";
-import { mapDailyLog, mapProfile } from "@/lib/mappers";
+import { requireProfile, DataLoadError } from "@/lib/supabase/queries";
+import { mapDailyLog } from "@/lib/mappers";
 import { calculateBMI, bmiCategory, calorieTargetForProfile } from "@/lib/calculations/calories";
-import { daysAgoISODate } from "@/lib/dates";
+import { addDays, greetingForHour, hourInTimeZone, todayInTimeZone } from "@/lib/dates";
 import { SummaryCard } from "@/components/dashboard/SummaryCard";
 import { CalorieChart } from "@/components/charts/CalorieChart";
 import { WeightChart } from "@/components/charts/WeightChart";
@@ -13,46 +12,35 @@ import { Badge } from "@/components/ui/Badge";
 import styles from "./dashboard.module.css";
 
 export default async function DashboardPage() {
-  const user = await getAuthenticatedUser();
-  if (!user) redirect("/login");
+  const { user, supabase, profile } = await requireProfile();
 
-  const supabase = await createClient();
-  const { data: profileRow } = await supabase
-    .from("profiles")
-    .select("*")
-    .eq("user_id", user.id)
-    .maybeSingle();
-
-  if (!profileRow) redirect("/onboarding");
-  const profile = mapProfile(profileRow);
-
-  const since = daysAgoISODate(30);
-  const { data: logRows } = await supabase
+  const today = todayInTimeZone(profile.timezone);
+  const { data: logRows, error } = await supabase
     .from("daily_logs")
     .select("*")
     .eq("user_id", user.id)
-    .gte("log_date", since)
+    .gte("log_date", addDays(today, -29))
+    .lte("log_date", today)
     .order("log_date", { ascending: true });
+  if (error) throw new DataLoadError("daily logs", error);
   const dailyLogs = (logRows || []).map(mapDailyLog);
 
-  const today = new Date().toISOString().slice(0, 10);
   const todayLog = dailyLogs.find((l) => l.logDate === today);
-  const latestWeightLog = [...dailyLogs].reverse().find((l) => l.weightKg !== null);
-  const currentWeight = latestWeightLog?.weightKg ?? profile.currentWeightKg;
+  // profiles.current_weight_kg is kept in sync with the newest logged weight.
+  const currentWeight = profile.currentWeightKg;
 
   const bmi = calculateBMI(currentWeight, profile.heightCm);
   const { tdee, target: calorieTarget } = calorieTargetForProfile(profile, currentWeight);
 
-  const hour = new Date().getHours();
-  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-  const firstName = user.email?.split("@")[0] ?? "there";
+  const greeting = greetingForHour(hourInTimeZone(profile.timezone));
+  const name = profile.displayName?.trim();
 
   return (
     <div className={`container ${styles.wrap}`}>
       <div className={styles.greeting}>
         <div>
           <h1 className={styles.greetingTitle}>
-            {greeting}, {firstName}.
+            {name ? `${greeting}, ${name}.` : `${greeting}.`}
           </h1>
           <p className={styles.greetingSubtitle}>Ready to work toward your goal?</p>
         </div>
@@ -95,7 +83,7 @@ export default async function DashboardPage() {
       </div>
 
       <div className={styles.chartsGrid}>
-        <CalorieChart dailyLogs={dailyLogs} />
+        <CalorieChart dailyLogs={dailyLogs} today={today} />
         <WeightChart dailyLogs={dailyLogs} targetWeightKg={profile.targetWeightKg} />
       </div>
 

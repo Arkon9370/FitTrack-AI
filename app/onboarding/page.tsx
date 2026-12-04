@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getAuthenticatedUser, createClient } from "@/lib/supabase/server";
+import { fetchProfile } from "@/lib/supabase/queries";
 import { Card } from "@/components/ui/Card";
 import { ProfileForm } from "@/components/forms/ProfileForm";
 import styles from "../(auth)/auth.module.css";
@@ -9,12 +10,7 @@ export default async function OnboardingPage() {
   if (!user) redirect("/login");
 
   const supabase = await createClient();
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("*")
-    .eq("user_id", user.id)
-    .maybeSingle();
-
+  const profile = await fetchProfile(supabase, user.id);
   if (profile) redirect("/dashboard");
 
   return (
