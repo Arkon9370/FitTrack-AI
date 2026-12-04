@@ -77,9 +77,20 @@ const PG_DATE = 1082;
 const PG_TIMESTAMPTZ = 1184;
 const PG_NUMERIC = 1700;
 
-export async function openTestDb(): Promise<TestDb> {
+/**
+ * Opens the test database. `pglite: true` forces the in-process database
+ * (route tests always use it). DATABASE_URL must point at localhost: these
+ * tests create users and write rows, so they refuse to touch a remote DB.
+ */
+export async function openTestDb(opts: { pglite?: boolean } = {}): Promise<TestDb> {
   const url = process.env.DATABASE_URL;
-  if (url) return openPg(url);
+  if (url && !opts.pglite) {
+    const host = new URL(url).hostname;
+    if (!["127.0.0.1", "localhost", "::1", "[::1]"].includes(host)) {
+      throw new Error(`Refusing to run database tests against non-local host ${host}`);
+    }
+    return openPg(url);
+  }
   return openPglite();
 }
 

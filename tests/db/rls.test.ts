@@ -41,7 +41,9 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
-  await db?.close();
+  if (!db) return;
+  await db.admin("delete from auth.users where id in ($1, $2)", [userA, userB]);
+  await db.close();
 });
 
 describe("migrations", () => {

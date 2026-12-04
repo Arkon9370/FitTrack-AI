@@ -26,7 +26,7 @@ export function mockSupabaseServer() {
 }
 
 export async function openRouteDb(): Promise<TestDb> {
-  routeState.db = await openTestDb();
+  routeState.db = await openTestDb({ pglite: true });
   return routeState.db;
 }
 

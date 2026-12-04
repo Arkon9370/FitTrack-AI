@@ -58,7 +58,13 @@ beforeAll(async () => {
   await db.as(userB, (q) => q(PROFILE_INSERT, [userB]));
 }, 120_000);
 
-afterAll(() => db?.close());
+afterAll(async () => {
+  if (!db) return;
+  // Leave a real local Supabase as we found it: test users cascade-delete.
+  await db.admin("delete from auth.users where id in ($1, $2)", [userA, userB]);
+  await db.admin("update public.ai_limits set daily_limit = 5 where kind = 'plan'");
+  await db.close();
+});
 
 beforeEach(async () => {
   // Start every case from a full day: weight + 2 exercises + 2 foods.
@@ -174,7 +180,7 @@ describe("save_daily_log — isolation", () => {
 
 describe("consume_ai_quota", () => {
   beforeEach(async () => {
-    await db.admin("delete from public.ai_usage");
+    await db.admin("delete from public.ai_usage where user_id in ($1, $2)", [userA, userB]);
     await db.admin("update public.ai_limits set daily_limit = 3 where kind = 'plan'");
   });
 
