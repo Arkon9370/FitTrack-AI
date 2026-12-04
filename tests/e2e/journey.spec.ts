@@ -151,6 +151,9 @@ test("layout fits the viewport without horizontal scrolling", async ({ page }, t
     await page.goto(path);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow, `${path} overflows by ${overflow}px`).toBeLessThanOrEqual(0);
+    // Regression: page wrappers zeroed the container's side padding, so text touched the screen edge.
+    const left = await page.locator("main h1").first().evaluate((el) => el.getBoundingClientRect().left);
+    expect(left, `${path} heading has no side gutter`).toBeGreaterThanOrEqual(12);
   }
   // Keyboard: the skip link is the first tab stop and moves focus to main.
   await page.goto("/dashboard");

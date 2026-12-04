@@ -1,5 +1,6 @@
 .wrap {
-  padding: var(--space-7) 0 var(--space-8);
+  /* vertical only: keep .container's side gutter */
+  padding-block: var(--space-7) var(--space-8);
   max-width: 640px;
 }
 

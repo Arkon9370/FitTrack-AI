@@ -1,5 +1,6 @@
 .wrap {
-  padding: var(--space-6) 0 var(--space-8);
+  /* vertical only: keep .container's side gutter */
+  padding-block: var(--space-6) var(--space-8);
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
