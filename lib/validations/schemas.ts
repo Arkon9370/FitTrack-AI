@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CALORIE_TARGET_MAX, CALORIE_TARGET_MIN } from "@/lib/calculations/calories";
 
 export const GenderSchema = z.enum(["male", "female", "other"]);
 
@@ -99,7 +100,7 @@ export const WorkoutDaySchema = z.object({
 
 export const WeeklyPlanSchema = z.object({
   weekGoal: z.string(),
-  dailyCalorieTarget: z.number().min(1000).max(6000),
+  dailyCalorieTarget: z.number().min(CALORIE_TARGET_MIN).max(CALORIE_TARGET_MAX),
   summary: z.string(),
   whyThisPlan: z.string(),
   days: z.array(WorkoutDaySchema).min(1).max(7),
@@ -107,6 +108,6 @@ export const WeeklyPlanSchema = z.object({
 
 export const FitnessPlanSchema = z.object({
   goal: z.string(),
-  calorieTarget: z.number().min(1000).max(6000),
+  calorieTarget: z.number().int().min(CALORIE_TARGET_MIN).max(CALORIE_TARGET_MAX),
   planJson: WeeklyPlanSchema,
 });

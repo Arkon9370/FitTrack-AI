@@ -7,6 +7,9 @@ import {
   estimateCalorieTarget,
   calculateExerciseCalories,
   estimateCaloriesFromSetsReps,
+  calorieTargetForProfile,
+  CALORIE_TARGET_MAX,
+  CALORIE_TARGET_MIN,
 } from "@/lib/calculations/calories";
 
 describe("calculateBMI", () => {
@@ -86,5 +89,43 @@ describe("estimateCaloriesFromSetsReps", () => {
   it("produces a positive, conservative estimate", () => {
     const calories = estimateCaloriesFromSetsReps(4, 12, "moderate", 70);
     expect(calories).toBeGreaterThan(0);
+  });
+});
+
+describe("calorie target bounds (regression: could exceed the DB max of 6000)", () => {
+  it("clamps a very large, very active adult to CALORIE_TARGET_MAX", () => {
+    const { tdee, target } = calorieTargetForProfile(
+      { age: 18, gender: "male", heightCm: 250, activityLevel: "very_active", fitnessGoal: "build_muscle" },
+      350
+    );
+    expect(tdee + 350).toBeGreaterThan(CALORIE_TARGET_MAX);
+    expect(target).toBe(CALORIE_TARGET_MAX);
+  });
+  it("clamps to CALORIE_TARGET_MIN at the bottom", () => {
+    expect(estimateCalorieTarget(900, "lose_weight")).toBe(CALORIE_TARGET_MIN);
+  });
+  it("always returns an integer inside the shared range", () => {
+    for (let tdee = 0; tdee <= 12000; tdee += 137) {
+      for (const goal of ["lose_weight", "maintain_weight", "gain_weight", "build_muscle", "improve_fitness"] as const) {
+        const t = estimateCalorieTarget(tdee, goal);
+        expect(Number.isInteger(t)).toBe(true);
+        expect(t).toBeGreaterThanOrEqual(CALORIE_TARGET_MIN);
+        expect(t).toBeLessThanOrEqual(CALORIE_TARGET_MAX);
+      }
+    }
+  });
+});
+
+describe("minors (regression: under-18s received a deficit/surplus)", () => {
+  it("uses maintenance for a 16-year-old regardless of goal", () => {
+    expect(estimateCalorieTarget(2200, "lose_weight", 16)).toBe(2200);
+    expect(estimateCalorieTarget(2200, "build_muscle", 16)).toBe(2200);
+    expect(estimateCalorieTarget(2200, "gain_weight", 17)).toBe(2200);
+  });
+  it("applies the goal adjustment from 18", () => {
+    expect(estimateCalorieTarget(2200, "lose_weight", 18)).toBe(1700);
+  });
+  it("still clamps minors to the shared range", () => {
+    expect(estimateCalorieTarget(1000, "maintain_weight", 13)).toBe(CALORIE_TARGET_MIN);
   });
 });

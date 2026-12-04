@@ -54,17 +54,35 @@ export function calculateTDEE(bmr: number, activityLevel: ActivityLevel): number
 // considered safe for unsupervised, general audiences.
 const MAX_SAFE_DEFICIT = 750; // kcal/day below TDEE
 const MAX_SAFE_SURPLUS = 500; // kcal/day above TDEE
-const ABSOLUTE_MIN_CALORIES = 1200; // never recommend going below this
 
 /**
- * Suggests a daily calorie target from TDEE + goal, clamped to safe bounds.
- * This value is a starting point; the AI plan may reference it but must not
- * override these safety bounds.
+ * Bounds for any daily calorie target the app stores or shows. Shared with
+ * the Zod schemas (lib/validations/schemas.ts) and the SQL check constraint
+ * on fitness_plans.calorie_target (migration 20261204000200) — keep all three
+ * in sync; tests assert the code and SQL values match.
+ */
+export const CALORIE_TARGET_MIN = 1200;
+export const CALORIE_TARGET_MAX = 6000;
+
+/** Users younger than this never get a goal-based deficit or surplus. */
+export const ADULT_AGE = 18;
+
+export function clampCalorieTarget(kcal: number): number {
+  return Math.min(CALORIE_TARGET_MAX, Math.max(CALORIE_TARGET_MIN, Math.round(kcal)));
+}
+
+/**
+ * Suggests a daily calorie target from TDEE + goal, clamped to
+ * [CALORIE_TARGET_MIN, CALORIE_TARGET_MAX]. For users under 18 the goal never
+ * adds a deficit or surplus: the target is maintenance (TDEE), still clamped.
+ * The AI plan always receives — and is overwritten with — this value.
  */
 export function estimateCalorieTarget(
   tdee: number,
-  goal: FitnessGoal
+  goal: FitnessGoal,
+  age?: number
 ): number {
+  if (age !== undefined && age < ADULT_AGE) return clampCalorieTarget(tdee);
   let target = tdee;
   switch (goal) {
     case "lose_weight":
@@ -79,7 +97,7 @@ export function estimateCalorieTarget(
     default:
       target = tdee;
   }
-  return Math.max(ABSOLUTE_MIN_CALORIES, Math.round(target));
+  return clampCalorieTarget(target);
 }
 
 // MET (Metabolic Equivalent of Task) values by broad exercise category and
@@ -122,4 +140,23 @@ export function estimateCaloriesFromSetsReps(
   const estimatedSeconds = sets * reps * 5; // ~5s per rep, conservative
   const estimatedMinutes = Math.max(1, estimatedSeconds / 60);
   return calculateExerciseCalories(intensity, estimatedMinutes, bodyWeightKg);
+}
+
+/**
+ * Full deterministic chain used everywhere a target is shown or stored:
+ * BMR (Mifflin-St Jeor) → TDEE (activity) → goal-adjusted, age-aware, clamped target.
+ */
+export function calorieTargetForProfile(
+  profile: {
+    age: number;
+    gender: Gender;
+    heightCm: number;
+    activityLevel: ActivityLevel;
+    fitnessGoal: FitnessGoal;
+  },
+  weightKg: number
+): { bmr: number; tdee: number; target: number } {
+  const bmr = calculateBMR(weightKg, profile.heightCm, profile.age, profile.gender);
+  const tdee = calculateTDEE(bmr, profile.activityLevel);
+  return { bmr, tdee, target: estimateCalorieTarget(tdee, profile.fitnessGoal, profile.age) };
 }

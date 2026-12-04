@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient, getAuthenticatedUser } from "@/lib/supabase/server";
 import type { Database } from "@/types/database";
 import { mapFitnessPlan, mapProfile } from "@/lib/mappers";
-import { calculateBMR, calculateTDEE, estimateCalorieTarget } from "@/lib/calculations/calories";
+import { calorieTargetForProfile } from "@/lib/calculations/calories";
 import { getWeekBounds, daysAgoISODate } from "@/lib/dates";
 import { aiProvider, AIProviderError } from "@/lib/ai";
 import { ACTIVITY_LEVEL_LABELS, FITNESS_GOAL_LABELS } from "@/types";
@@ -74,9 +74,7 @@ export async function POST(request: Request) {
   }
   const profile = mapProfile(profileRow);
 
-  const bmr = calculateBMR(profile.currentWeightKg, profile.heightCm, profile.age, profile.gender);
-  const tdee = calculateTDEE(bmr, profile.activityLevel);
-  const calorieTarget = estimateCalorieTarget(tdee, profile.fitnessGoal);
+  const { target: calorieTarget } = calorieTargetForProfile(profile, profile.currentWeightKg);
 
   // Pull ~14 days of history for context.
   const since = daysAgoISODate(14);

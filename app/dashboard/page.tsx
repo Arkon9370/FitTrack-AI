@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { Flame, Scale, Target, UtensilsCrossed, Dumbbell, ArrowRight } from "lucide-react";
 import { getAuthenticatedUser, createClient } from "@/lib/supabase/server";
 import { mapDailyLog, mapProfile } from "@/lib/mappers";
-import { calculateBMI, bmiCategory, calculateBMR, calculateTDEE, estimateCalorieTarget } from "@/lib/calculations/calories";
+import { calculateBMI, bmiCategory, calorieTargetForProfile } from "@/lib/calculations/calories";
 import { daysAgoISODate } from "@/lib/dates";
 import { SummaryCard } from "@/components/dashboard/SummaryCard";
 import { CalorieChart } from "@/components/charts/CalorieChart";
@@ -41,9 +41,7 @@ export default async function DashboardPage() {
   const currentWeight = latestWeightLog?.weightKg ?? profile.currentWeightKg;
 
   const bmi = calculateBMI(currentWeight, profile.heightCm);
-  const bmr = calculateBMR(currentWeight, profile.heightCm, profile.age, profile.gender);
-  const tdee = calculateTDEE(bmr, profile.activityLevel);
-  const calorieTarget = estimateCalorieTarget(tdee, profile.fitnessGoal);
+  const { tdee, target: calorieTarget } = calorieTargetForProfile(profile, currentWeight);
 
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
