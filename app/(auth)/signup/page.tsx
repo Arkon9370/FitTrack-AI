@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
+import { NETWORK_ERROR_MESSAGE } from "@/lib/http";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
@@ -32,20 +33,32 @@ export default function SignupPage() {
     }
 
     setLoading(true);
-    const supabase = createClient();
-    const { data, error: signUpError } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        emailRedirectTo:
-          typeof window !== "undefined" ? `${window.location.origin}/login` : undefined,
-      },
-    });
-    setLoading(false);
-
-    if (signUpError) {
-      setError(signUpError.message);
+    let data;
+    try {
+      const supabase = createClient();
+      const result = await supabase.auth.signUp({
+        email,
+        password,
+        options: {
+          // The confirmation link lands on /auth/callback, which creates the
+          // session and continues to onboarding.
+          emailRedirectTo: `${window.location.origin}/auth/callback?next=/onboarding`,
+        },
+      });
+      if (result.error) {
+        setError(
+          /rate limit|too many/i.test(result.error.message)
+            ? "Too many sign-up emails were sent recently. Please wait a few minutes and try again."
+            : result.error.message
+        );
+        return;
+      }
+      data = result.data;
+    } catch {
+      setError(NETWORK_ERROR_MESSAGE);
       return;
+    } finally {
+      setLoading(false);
     }
 
     // If email confirmation is disabled on the Supabase project, a session
