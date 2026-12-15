@@ -33,7 +33,7 @@ Status definitions: **Completed** means verified working by automated tests and 
 | Health endpoint and post-deploy smoke script | Completed | Verified against a local production build. |
 | Continuous integration (GitHub Actions) | In Progress | Workflow is written but has not run yet, because the branch has not been pushed. |
 | Live Gemini smoke test | In Progress | Script is written; it has not run because it needs an API key. |
-| Production deployment (Vercel, hosted Supabase, Gemini) | Planned | Steps are in [DEPLOYMENT.md](DEPLOYMENT.md). |
+| Production deployment (Vercel, hosted Supabase, Gemini) | Planned | Steps are in [DEPLOYMENT.md](docs/DEPLOYMENT.md). |
 
 Counts: 16 of 19 features are Completed (84%), 2 are In Progress and 1 is Planned.
 
@@ -355,13 +355,16 @@ tests/
     smoke/               Optional live Gemini test
     support/, stubs/     Test helpers
 scripts/                 supabase-env.mjs, smoke-deploy.mjs
-docs/                    ARCHITECTURE.md and screenshots
+docs/
+    ARCHITECTURE.md      Components, data flow and design decisions
+    DEPLOYMENT.md        Production deployment runbook
+    DOCKER.md            Docker setup and operations
+    PLAN.md              Historical record of the completion work
+    images/              Screenshots
 .github/workflows/       Continuous integration
 proxy.ts                 Next.js proxy (replaces middleware in Next.js 16)
 instrumentation.ts       Validates environment variables at server start
 next.config.ts           Security headers
-DEPLOYMENT.md            Production deployment runbook
-PLAN.md                  Historical record of the completion work
 ```
 
 ## Prerequisites
@@ -503,7 +506,7 @@ Test and tooling variables:
 | `MAILPIT_URL` | `npm run test:e2e` | Local email inbox API. Default `http://127.0.0.1:54324`. |
 | `E2E_PORT`, `E2E_BASE_URL`, `E2E_REUSE_SERVER` | `npm run test:e2e` | Port, external server URL, and opt-in reuse of a running server. |
 
-Per-user daily AI limits are stored in the `ai_limits` table (nutrition 40, insights 10, plan 5) and can be changed with SQL. See [DEPLOYMENT.md](DEPLOYMENT.md).
+Per-user daily AI limits are stored in the `ai_limits` table (nutrition 40, insights 10, plan 5) and can be changed with SQL. See [DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Running the application
 
@@ -752,13 +755,13 @@ The GitHub Actions workflow in [.github/workflows/ci.yml](.github/workflows/ci.y
 | "You've used today's N AI ..." (HTTP 429) | Per-user daily limit reached | Wait until 00:00 UTC or raise the value in `ai_limits` |
 | `/api/health` reports `database: error` | Supabase is stopped or unreachable | Start the local stack or check the hosted project |
 
-Production issues are covered in [DEPLOYMENT.md](DEPLOYMENT.md#troubleshooting).
+Production issues are covered in [DEPLOYMENT.md](docs/DEPLOYMENT.md#troubleshooting).
 
 ## Roadmap
 
 | Item | Status | Source |
 |---|---|---|
-| Deploy to Vercel with hosted Supabase and Gemini | Planned | [DEPLOYMENT.md](DEPLOYMENT.md) |
+| Deploy to Vercel with hosted Supabase and Gemini | Planned | [DEPLOYMENT.md](docs/DEPLOYMENT.md) |
 | First run of the GitHub Actions workflow | Planned | Workflow written, branch not pushed |
 | Verify all AI features with live Gemini (`npm run smoke:gemini`) | Planned | Needs an API key |
 | Configure custom SMTP for sign-up and reset emails | Planned | Required before inviting other users |
@@ -801,4 +804,4 @@ This project is built with open-source software and free-tier services. Thanks t
 
 Hosted services: Supabase, Google AI Studio (Gemini API) and Vercel.
 
-Other project documents: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [DEPLOYMENT.md](DEPLOYMENT.md), [PLAN.md](PLAN.md) (historical record of the completion work) and [.env.local.example](.env.local.example).
+Other project documents: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [DEPLOYMENT.md](docs/DEPLOYMENT.md), [PLAN.md](docs/PLAN.md) (historical record of the completion work), [DOCKER.md](docs/DOCKER.md) and [.env.local.example](.env.local.example).

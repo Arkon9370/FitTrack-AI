@@ -71,7 +71,7 @@ sequenceDiagram
     B->>O: Complete profile
 ```
 
-Password recovery follows the same path with `next=/reset-password`. Because the PKCE verifier is a cookie, a link only works in the browser that requested it. `/auth/confirm` supports token-hash links that work on any device; [DEPLOYMENT.md](../DEPLOYMENT.md) explains how to enable them through the email templates.
+Password recovery follows the same path with `next=/reset-password`. Because the PKCE verifier is a cookie, a link only works in the browser that requested it. `/auth/confirm` supports token-hash links that work on any device; [DEPLOYMENT.md](DEPLOYMENT.md) explains how to enable them through the email templates.
 
 ## Data model
 
@@ -206,7 +206,7 @@ sequenceDiagram
 4. **Database changes.** Apply migrations with `npx supabase db push` before deploying code that depends on them. Migrations only add or replace objects, so the running version keeps working on the newer schema.
 5. **Health.** `GET /api/health` reports `ok` or `error` for the application, configuration and database without revealing configuration values.
 
-The step-by-step procedure is in [DEPLOYMENT.md](../DEPLOYMENT.md).
+The step-by-step procedure is in [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Testing strategy
 
@@ -236,5 +236,5 @@ Results and commands are listed in the README's [Testing](../README.md#testing) 
 | Document | Purpose |
 |---|---|
 | [README.md](../README.md) | Overview, setup, configuration, user guide, API reference and testing |
-| [DEPLOYMENT.md](../DEPLOYMENT.md) | Production deployment runbook |
-| [PLAN.md](../PLAN.md) | Historical record of the completion work |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | Production deployment runbook |
+| [PLAN.md](PLAN.md) | Historical record of the completion work |

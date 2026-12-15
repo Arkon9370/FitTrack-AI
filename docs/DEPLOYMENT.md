@@ -315,6 +315,6 @@ Migrations only add things, so the currently live app keeps working on the newer
 
 | Document | Purpose |
 |---|---|
-| [README.md](README.md) | Overview, local setup, configuration, user guide, API reference and testing |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, data flow, design decisions and limitations |
-| [.env.local.example](.env.local.example) | Documented environment variable template |
+| [README.md](../README.md) | Overview, local setup, configuration, user guide, API reference and testing |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Components, data flow, design decisions and limitations |
+| [.env.local.example](../.env.local.example) | Documented environment variable template |

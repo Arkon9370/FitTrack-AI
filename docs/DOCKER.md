@@ -12,7 +12,7 @@ FitTrack AI runs on CPU and uses Supabase for authentication and Postgres. Gemin
 
 ### Hosted Supabase
 
-Use a Supabase project with the migrations under [`supabase/migrations`](supabase/migrations) applied. For a fresh project, follow the Supabase setup and email configuration in [DEPLOYMENT.md](DEPLOYMENT.md). Add `http://localhost:3000/**` to the Auth redirect allowlist. Use your chosen port in the allowlist if you set `APP_PORT`.
+Use a Supabase project with the migrations under [`supabase/migrations`](../supabase/migrations) applied. For a fresh project, follow the Supabase setup and email configuration in [DEPLOYMENT.md](DEPLOYMENT.md). Add `http://localhost:3000/**` to the Auth redirect allowlist. Use your chosen port in the allowlist if you set `APP_PORT`.
 
 For a fresh checkout, copy `.env.local.example` to `.env.local`. Fill in the project URL and **publishable** key. Select `AI_PROVIDER=gemini` and supply a Gemini API key, or keep `AI_PROVIDER=mock` for testing. If `.env.local` already exists, edit the needed values there.
 
