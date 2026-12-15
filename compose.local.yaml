@@ -1,0 +1,6 @@
+services:
+  app:
+    # The browser and app server both use the Supabase CLI's loopback API URL.
+    network_mode: host
+    ports: !reset []
+    command: ["node", "node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1"]
