@@ -3,8 +3,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
 import type { Confidence } from "@/types";
 import { getAIProvider, AIProviderError } from "@/lib/ai";
-import { foodKey, normalizeNutrition, nutritionCacheKey, type FoodNutrition } from "@/lib/calculations/nutrition";
-import { consumeAIQuota, quotaExceededMessage } from "./quota";
+import { foodKey, normalizeNutrition, nutritionCacheKey, sumNutrition, type FoodNutrition } from "@/lib/calculations/nutrition";
+import { exceedsItemLimits, MAX_DAY_CALORIES } from "@/lib/calculations/foodLimits";
+import { consumeAIQuota, quotaExceededMessage, refundAIQuota } from "./quota";
 
 export interface FoodLine {
   foodName: string;
@@ -17,14 +18,47 @@ export interface ResolvedFood extends FoodLine, FoodNutrition {
   source: "stored" | "preview" | "ai";
 }
 
+/** One line whose estimate is not believable. The other lines are still usable. */
+export interface RejectedFood {
+  /** Position in the submitted list. */
+  index: number;
+  foodName: string;
+  message: string;
+}
+
 export type FoodResolution =
-  | { ok: true; foods: ResolvedFood[]; aiItems: number }
+  | { ok: true; foods: ResolvedFood[]; rejected: RejectedFood[]; aiItems: number }
   | {
       ok: false;
-      reason: "ai_error" | "quota_exceeded";
+      /** "implausible": the amounts are the problem, so retrying cannot help. */
+      reason: "ai_error" | "quota_exceeded" | "implausible";
       message: string;
       status: number;
     };
+
+export function rejectionMessage(f: FoodLine & Pick<FoodNutrition, "estimatedCalories">): string {
+  return `${f.quantity} ${f.unit} of ${f.foodName} comes to about ${f.estimatedCalories.toLocaleString("en")} kcal, which is too much for one entry. Check the quantity.`;
+}
+
+/** Drops unbelievable lines, and refuses the list if the day as a whole is unbelievable. */
+function checkPlausible(all: ResolvedFood[], aiItems: number): FoodResolution {
+  const rejected: RejectedFood[] = [];
+  const foods = all.filter((f, index) => {
+    if (!exceedsItemLimits(f)) return true;
+    rejected.push({ index, foodName: f.foodName, message: rejectionMessage(f) });
+    return false;
+  });
+  const { calories } = sumNutrition(foods);
+  if (calories > MAX_DAY_CALORIES) {
+    return {
+      ok: false,
+      reason: "implausible",
+      message: `This food adds up to about ${calories.toLocaleString("en")} kcal, which is too much for one day. Check the quantities.`,
+      status: 400,
+    };
+  }
+  return { ok: true, foods, rejected, aiItems };
+}
 
 /** Preview estimates older than this are not reused on save. */
 const PREVIEW_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -41,6 +75,8 @@ type StoredFood = Pick<
  *   1. a line identical (by foodKey) to a stored entry of the same day reuses it;
  *   2. otherwise a fresh server-side preview estimate (POST /api/nutrition) is reused;
  *   3. the rest go to the AI in one call, after consuming one unit of quota.
+ * A failed AI call gives its quota unit back. A line with an unbelievable
+ * estimate is returned in `rejected` and does not affect the other lines.
  * Never trusts calorie numbers from the client. Never writes anything.
  */
 export async function resolveFoodNutrition(
@@ -101,7 +137,7 @@ export async function resolveFoodNutrition(
   }
 
   const todo = lines.map((line, i) => ({ line, i })).filter(({ i }) => !result[i]);
-  if (todo.length === 0) return { ok: true, foods: result as ResolvedFood[], aiItems: 0 };
+  if (todo.length === 0) return checkPlausible(result as ResolvedFood[], 0);
 
   // Any failure from here on (quota check, provider setup, the AI itself) is
   // reported as "food not estimated" so the caller can still save the rest.
@@ -133,6 +169,7 @@ export async function resolveFoodNutrition(
       };
     });
   } catch (err) {
+    await refundAIQuota(supabase, "nutrition");
     if (err instanceof AIProviderError) {
       console.error(`[nutrition] AI ${err.kind}: ${err.detail ?? ""}`);
       return { ok: false, reason: "ai_error", message: err.message, status: err.kind === "rate_limited" ? 429 : 502 };
@@ -140,5 +177,34 @@ export async function resolveFoodNutrition(
     console.error("[nutrition] unexpected AI failure", err);
     return { ok: false, reason: "ai_error", message: "Food estimates are unavailable right now.", status: 503 };
   }
-  return { ok: true, foods: result as ResolvedFood[], aiItems: todo.length };
+  return checkPlausible(result as ResolvedFood[], todo.length);
+}
+
+/**
+ * Keeps estimates server-side so the save that follows a preview reuses them
+ * without a second AI call and without trusting numbers sent by the browser.
+ * A failed write is not fatal: the save simply estimates again.
+ */
+export async function cacheEstimates(supabase: Client, userId: string, foods: (FoodLine & FoodNutrition)[]): Promise<void> {
+  if (foods.length === 0) return;
+  const keys = await Promise.all(foods.map(nutritionCacheKey));
+  const rows = new Map(
+    foods.map((f, i) => [
+      keys[i],
+      {
+        user_id: userId,
+        description_key: keys[i],
+        estimated_calories: f.estimatedCalories,
+        protein_g: f.proteinG,
+        carbohydrates_g: f.carbohydratesG,
+        fat_g: f.fatG,
+        confidence: f.confidence,
+        created_at: new Date().toISOString(),
+      },
+    ])
+  );
+  const { error } = await supabase
+    .from("nutrition_estimates")
+    .upsert([...rows.values()], { onConflict: "user_id,description_key" });
+  if (error) console.error("[nutrition] preview cache write failed", error);
 }

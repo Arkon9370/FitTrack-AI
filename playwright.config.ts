@@ -2,7 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 /**
  * End-to-end tests against the real app + a local Supabase stack, with the
- * deterministic mock AI. Prerequisites (see README "Testing"):
+ * deterministic mock AI. Prerequisites (see docs/SETUP.md "Tests"):
  *   npx supabase start && npx supabase db reset
  *   NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY from `npx supabase status`
  *   MAILPIT_URL (default http://127.0.0.1:54324) to read confirmation emails
@@ -11,6 +11,7 @@ import { defineConfig, devices } from "@playwright/test";
  * origin to the Supabase redirect URLs) unless E2E_BASE_URL points elsewhere.
  * An already-running server is only reused with E2E_REUSE_SERVER=1, so tests
  * never run against some other app that happens to own the port.
+ * With E2E_BASE_URL, build that server with NEXT_PUBLIC_DEMO_ENABLED=true.
  * localhost (not 127.0.0.1) matches the Supabase site_url, so email links
  * return to the same origin as the PKCE cookie.
  */
@@ -50,7 +51,7 @@ export default defineConfig({
         url: `${baseURL}/api/health`,
         timeout: 240_000,
         reuseExistingServer: process.env.E2E_REUSE_SERVER === "1",
-        env: { AI_PROVIDER: "mock", PORT: port },
+        env: { AI_PROVIDER: "mock", PORT: port, NEXT_PUBLIC_DEMO_ENABLED: "true" },
         stdout: "pipe",
       },
 });

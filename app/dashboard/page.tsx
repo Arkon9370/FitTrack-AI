@@ -1,7 +1,7 @@
 import { Flame, Scale, Target, UtensilsCrossed, Dumbbell, ArrowRight } from "lucide-react";
 import { requireProfile, DataLoadError } from "@/lib/supabase/queries";
 import { mapDailyLog } from "@/lib/mappers";
-import { calculateBMI, bmiCategory, calorieTargetForProfile } from "@/lib/calculations/calories";
+import { ADULT_AGE, calculateBMI, bmiCategory, calorieTargetForProfile, isUnderweightAdult, type TargetAdjustment } from "@/lib/calculations/calories";
 import { addDays, greetingForHour, hourInTimeZone, todayInTimeZone } from "@/lib/dates";
 import { SummaryCard } from "@/components/dashboard/SummaryCard";
 import { CalorieChart } from "@/components/charts/CalorieChart";
@@ -9,7 +9,17 @@ import { WeightChart } from "@/components/charts/WeightChart";
 import { InsightsPanel } from "@/components/dashboard/InsightsPanel";
 import { LinkButton } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
+import { Notice } from "@/components/ui/Notice";
 import styles from "./dashboard.module.css";
+
+const ADJUSTMENT_TEXT: Record<TargetAdjustment, string> = {
+  underweight:
+    "Your BMI is below the healthy range, so your calorie target keeps your weight steady instead of lowering it. Please talk to a doctor or dietitian before trying to lose weight.",
+  goal_reached:
+    "You are already at or past your target weight, so your calorie target now keeps your weight steady. You can set a new goal in your profile.",
+  minor:
+    "Because you are under 18, your calorie target covers what your body needs and never includes a cut or a surplus. A doctor can help with weight goals.",
+};
 
 export default async function DashboardPage() {
   const { user, supabase, profile } = await requireProfile();
@@ -30,7 +40,14 @@ export default async function DashboardPage() {
   const currentWeight = profile.currentWeightKg;
 
   const bmi = calculateBMI(currentWeight, profile.heightCm);
-  const { tdee, target: calorieTarget } = calorieTargetForProfile(profile, currentWeight);
+  const { tdee, target: calorieTarget, adjustment } = calorieTargetForProfile(profile, currentWeight);
+
+  const underweight = isUnderweightAdult(profile.age, profile.heightCm, currentWeight);
+  const notice = adjustment
+    ? ADJUSTMENT_TEXT[adjustment]
+    : underweight
+      ? "Your BMI is below the healthy range. If that is new or unplanned, please talk to a doctor or dietitian."
+      : null;
 
   const greeting = greetingForHour(hourInTimeZone(profile.timezone));
   const name = profile.displayName?.trim();
@@ -42,10 +59,12 @@ export default async function DashboardPage() {
           <h1 className={styles.greetingTitle}>
             {name ? `${greeting}, ${name}.` : `${greeting}.`}
           </h1>
-          <p className={styles.greetingSubtitle}>Ready to work toward your goal?</p>
+          <p className={styles.greetingSubtitle}>{notice ? "Here is where you are today." : "Ready to work toward your goal?"}</p>
         </div>
-        <Badge tone="primary">BMI {bmi} · {bmiCategory(bmi)}</Badge>
+        <Badge tone="primary">BMI {bmi}{profile.age >= ADULT_AGE ? ` · ${bmiCategory(bmi)}` : ""}</Badge>
       </div>
+
+      {notice ? <Notice>{notice}</Notice> : null}
 
       <div className={styles.summaryGrid}>
         <SummaryCard icon={Scale} label="Current Weight" value={`${currentWeight} kg`} tone="primary" />
@@ -84,7 +103,7 @@ export default async function DashboardPage() {
 
       <div className={styles.chartsGrid}>
         <CalorieChart dailyLogs={dailyLogs} today={today} />
-        <WeightChart dailyLogs={dailyLogs} targetWeightKg={profile.targetWeightKg} />
+        <WeightChart dailyLogs={dailyLogs} targetWeightKg={profile.targetWeightKg} today={today} />
       </div>
 
       <InsightsPanel />

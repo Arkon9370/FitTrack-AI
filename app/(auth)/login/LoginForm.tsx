@@ -6,6 +6,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { safeRedirectPath } from "@/lib/redirect";
 import { NETWORK_ERROR_MESSAGE } from "@/lib/http";
+import { TryDemoButton } from "@/components/demo/TryDemoButton";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
@@ -101,6 +102,9 @@ export function LoginForm() {
         <p className={styles.footerText}>
           Don&apos;t have an account? <Link href="/signup">Sign up</Link>
         </p>
+        <div className={styles.footerText}>
+          <TryDemoButton />
+        </div>
       </Card>
     </div>
   );

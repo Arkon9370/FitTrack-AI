@@ -1,5 +1,5 @@
 // Core domain types shared between client and server.
-// Keep these in sync with the PostgreSQL schema in supabase/schema.sql
+// Keep these in sync with the PostgreSQL schema in supabase/migrations
 
 export type Gender = "male" | "female" | "other";
 
@@ -15,6 +15,9 @@ export type FitnessGoal =
   | "gain_weight"
   | "build_muscle"
   | "improve_fitness";
+
+/** "vegetarian" excludes eggs, as is usual in India; "eggetarian" allows them. */
+export type DietaryPreference = "none" | "vegetarian" | "eggetarian" | "vegan" | "pescatarian";
 
 export type Intensity = "light" | "moderate" | "vigorous";
 
@@ -33,6 +36,10 @@ export interface Profile {
   /** IANA time zone; decides the user's "today" and week bounds. */
   timezone: string;
   displayName: string | null;
+  dietaryPreference: DietaryPreference;
+  /** Comma-separated free text, e.g. "peanuts, milk". */
+  allergies: string | null;
+  injuries: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -82,6 +89,8 @@ export interface FitnessPlan {
   goal: string;
   calorieTarget: number;
   planJson: WeeklyPlan;
+  /** Fingerprint of the profile the plan was built from; null for older plans. */
+  profileKey: string | null;
   createdAt: string;
 }
 
@@ -107,6 +116,12 @@ export interface NutritionAnalysisItem {
   confidence: Confidence;
 }
 
+/** One food found in a free-text meal description, with its estimate. */
+export interface DescribedFood extends NutritionAnalysisItem {
+  quantity: number;
+  unit: string;
+}
+
 /** Per-item estimates only — totals are always summed in code. */
 export interface NutritionAnalysis {
   foods: NutritionAnalysisItem[];
@@ -120,18 +135,20 @@ export interface PlanExercise {
   intensity: Intensity;
 }
 
+export interface DayMeals {
+  breakfast: string[];
+  lunch: string[];
+  dinner: string[];
+  snacks: string[];
+}
+
 export interface WorkoutDay {
   day: string;
   workout: {
     focus: string;
     exercises: PlanExercise[];
   };
-  meals: {
-    breakfast: string[];
-    lunch: string[];
-    dinner: string[];
-    snacks: string[];
-  };
+  meals: DayMeals;
 }
 
 export interface WeeklyPlan {
@@ -140,11 +157,6 @@ export interface WeeklyPlan {
   summary: string;
   whyThisPlan: string;
   days: WorkoutDay[];
-}
-
-export interface AIInsight {
-  title: string;
-  detail: string;
 }
 
 // ---- Input payloads (client -> API) ----
@@ -187,6 +199,14 @@ export const FITNESS_GOAL_LABELS: Record<FitnessGoal, string> = {
   gain_weight: "Gain Weight",
   build_muscle: "Build Muscle",
   improve_fitness: "Improve General Fitness",
+};
+
+export const DIETARY_PREFERENCE_LABELS: Record<DietaryPreference, string> = {
+  none: "No restriction",
+  vegetarian: "Vegetarian (no eggs)",
+  eggetarian: "Vegetarian + eggs",
+  vegan: "Vegan",
+  pescatarian: "Pescatarian",
 };
 
 // Multiplier used to estimate TDEE from BMR based on activity level.

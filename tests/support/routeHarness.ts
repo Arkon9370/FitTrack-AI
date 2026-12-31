@@ -11,13 +11,14 @@ export const routeState: {
   db: TestDb | null;
   userId: string | null;
   lastClient: FakeSupabase | null;
-} = { db: null, userId: null, lastClient: null };
+  anonymous: boolean;
+} = { db: null, userId: null, lastClient: null, anonymous: false };
 
 /** Body for `vi.mock("@/lib/supabase/server", () => mockSupabaseServer())`. */
 export function mockSupabaseServer() {
   return {
     getAuthenticatedUser: async () =>
-      routeState.userId ? { id: routeState.userId, email: `${routeState.userId}@test.local` } : null,
+      routeState.userId ? { id: routeState.userId, email: `${routeState.userId}@test.local`, is_anonymous: routeState.anonymous } : null,
     createClient: async () => {
       routeState.lastClient = fakeSupabase(routeState.db!, routeState.userId);
       return routeState.lastClient;
@@ -30,8 +31,9 @@ export async function openRouteDb(): Promise<TestDb> {
   return routeState.db;
 }
 
-export function signInAs(userId: string | null) {
+export function signInAs(userId: string | null, opts: { anonymous?: boolean } = {}) {
   routeState.userId = userId;
+  routeState.anonymous = !!opts.anonymous;
 }
 
 export async function createUserWithProfile(
@@ -58,6 +60,7 @@ export function useMockAI(mode: MockMode = "ok") {
 
 export function resetMockCalls() {
   mockAI.calls.analyzeNutrition = 0;
+  mockAI.calls.describeMeal = 0;
   mockAI.calls.generateFitnessPlan = 0;
   mockAI.calls.generateInsights = 0;
 }

@@ -47,6 +47,21 @@ describe("/api/profile", () => {
     expect((await res.json()).profile).toMatchObject({ timezone: "Asia/Kolkata", displayName: null, targetWeightKg: 55 });
   });
 
+  it("stores diet, allergies and injuries; omitted keeps them, empty clears them", async () => {
+    await POST(jsonRequest("/api/profile", "POST", { ...valid, dietaryPreference: "vegan", allergies: " peanuts ", injuries: "sore knee" }));
+    const kept = await PATCH(jsonRequest("/api/profile", "PATCH", valid));
+    expect((await kept.json()).profile).toMatchObject({ dietaryPreference: "vegan", allergies: "peanuts", injuries: "sore knee" });
+    const cleared = await PATCH(jsonRequest("/api/profile", "PATCH", { ...valid, dietaryPreference: "none", allergies: "", injuries: "" }));
+    expect((await cleared.json()).profile).toMatchObject({ dietaryPreference: "none", allergies: null, injuries: null });
+    expect((await PATCH(jsonRequest("/api/profile", "PATCH", { ...valid, dietaryPreference: "carnivore" }))).status).toBe(400);
+  });
+
+  it("refuses an underweight target (regression: BMI 14.7 aiming for 30 kg was accepted)", async () => {
+    const res = await POST(jsonRequest("/api/profile", "POST", { ...valid, currentWeightKg: 40, targetWeightKg: 30 }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).issues[0].message).toMatch(/underweight for your height/);
+  });
+
   it("PATCH 404 before onboarding", async () => {
     expect((await PATCH(jsonRequest("/api/profile", "PATCH", valid))).status).toBe(404);
   });

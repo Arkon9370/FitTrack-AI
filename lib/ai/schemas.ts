@@ -1,4 +1,5 @@
 import { Type } from "@google/genai";
+import { FOOD_UNITS } from "@/lib/calculations/foodLimits";
 
 // These describe the exact JSON shape we force Gemini to return via
 // `responseSchema`. They mirror (but are distinct from) the Zod schemas in
@@ -39,6 +40,30 @@ export const nutritionResponseSchema = {
           "fatGrams",
           "confidence",
         ],
+      },
+    },
+  },
+  required: ["foods"],
+};
+
+const nutritionItem = nutritionResponseSchema.properties.foods.items;
+
+export const mealDescriptionResponseSchema = {
+  type: Type.OBJECT,
+  properties: {
+    foods: {
+      type: Type.ARRAY,
+      maxItems: "30",
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          ...nutritionItem.properties,
+          quantity: { type: Type.NUMBER },
+          unit: { type: Type.STRING, enum: [...FOOD_UNITS] },
+        },
+        required: [...nutritionItem.required, "quantity", "unit"],
+        // Quantity and unit first, so the estimate is written for that amount.
+        propertyOrdering: ["index", "name", "quantity", "unit", ...nutritionItem.propertyOrdering.slice(2)],
       },
     },
   },

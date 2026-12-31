@@ -24,6 +24,7 @@ test("login ignores an off-site redirectTo", async ({ page }, testInfo) => {
   await signUpAndConfirm(page, email);
   await completeOnboarding(page);
   await page.getByRole("button", { name: /Log out/ }).click();
+  await expect(page).toHaveURL(/\/$/);
 
   await page.goto("/login?redirectTo=//example.org/steal");
   await page.getByLabel("Email").fill(email);
@@ -40,6 +41,7 @@ test("sign up, confirm email, onboarding, log out", async ({ page }, testInfo) =
   await expect(page.getByRole("heading", { level: 1 })).not.toContainText("e2e-");
 
   await page.getByRole("button", { name: /Log out/ }).click();
+  await expect(page).toHaveURL(/\/$/);
   await page.goto("/dashboard");
   await expect(page).toHaveURL(/\/login/);
 });
@@ -53,6 +55,8 @@ test("password reset by email", async ({ page }, testInfo) => {
 
   await page.goto("/login");
   await page.getByRole("link", { name: "Forgot your password?" }).click();
+  // Both pages have an "Email" field; filling too early hits the login page's.
+  await expect(page).toHaveURL(/\/forgot-password$/);
   await page.getByLabel("Email").fill(email);
   await page.getByRole("button", { name: "Send reset link" }).click();
   await expect(page.getByText(/a reset link is on its way/)).toBeVisible();

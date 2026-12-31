@@ -1,5 +1,5 @@
 import { forwardRef, useId } from "react";
-import type { InputHTMLAttributes, SelectHTMLAttributes } from "react";
+import type { InputHTMLAttributes, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
 import styles from "./Input.module.css";
 
 interface FieldWrapperProps {
@@ -53,6 +53,33 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
   }
 );
 Input.displayName = "Input";
+
+interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
+  label: string;
+  hint?: string;
+}
+
+export function Textarea({ label, hint, className, ...rest }: TextareaProps) {
+  const id = useId();
+  return (
+    <div className={styles.field}>
+      <label htmlFor={id} className={styles.label}>
+        {label}
+      </label>
+      {hint ? (
+        <p id={`${id}-hint`} className={styles.hint}>
+          {hint}
+        </p>
+      ) : null}
+      <textarea
+        id={id}
+        className={[styles.input, className || ""].join(" ")}
+        aria-describedby={hint ? `${id}-hint` : undefined}
+        {...rest}
+      />
+    </div>
+  );
+}
 
 interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement>, FieldWrapperProps {
   options: { value: string; label: string }[];

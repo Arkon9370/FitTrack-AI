@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@google/genai";
-import { parseInsightsResponse, parseNutritionResponse, parsePlanResponse, withComputedCalorieTarget } from "@/lib/ai/parse";
+import { parseInsightsResponse, parseMealDescription, parseNutritionResponse, parsePlanResponse, withComputedCalorieTarget } from "@/lib/ai/parse";
 import { AIProviderError, aiErrorStatus } from "@/lib/ai/provider";
 import { DEFAULT_GEMINI_MODEL, GeminiProvider } from "@/lib/ai/gemini";
 import { MockProvider } from "@/lib/ai/mock";
-import { buildFitnessPlanPrompt, buildNutritionPrompt, userDataBlock } from "@/lib/ai/prompts";
+import { buildFitnessPlanPrompt, buildMealDescriptionPrompt, buildNutritionPrompt, userDataBlock } from "@/lib/ai/prompts";
 import { getAIProvider, setAIProviderForTests } from "@/lib/ai";
 import { WEEKDAYS } from "@/lib/dates";
 
@@ -101,11 +101,24 @@ describe("prompts treat user text as delimited data (prompt-injection hardening)
   it("does the same for workout and food names in plan history", () => {
     const prompt = buildFitnessPlanPrompt({
       age: 30, gender: "female", heightCm: 165, currentWeightKg: 60, targetWeightKg: 58,
-      activityLevel: "Lightly Active", fitnessGoal: "Lose Weight", calorieTarget: 1800,
+      activityLevel: "Lightly Active", fitnessGoal: "Lose Weight", calorieTarget: 1800, underweight: false, dietaryPreference: "No restriction", allergies: null, injuries: null,
       recentWeights: [], recentWorkouts: [{ date: "2026-12-01", exerciseName: evil, intensity: "light" }],
       recentFoods: [{ date: "2026-12-01", foodName: evil, calories: 100 }],
     });
     expect(prompt.match(/<\/user_data>/g)).toHaveLength(1);
+  });
+  it("puts allergies, injuries and meal descriptions inside the block too", () => {
+    const plan = buildFitnessPlanPrompt({
+      age: 30, gender: "female", heightCm: 165, currentWeightKg: 48, targetWeightKg: 50,
+      activityLevel: "Lightly Active", fitnessGoal: "Gain Weight", calorieTarget: 2100,
+      underweight: true, dietaryPreference: "Vegan", allergies: evil, injuries: evil,
+      recentWeights: [], recentWorkouts: [], recentFoods: [],
+    });
+    expect(plan.match(/<\/user_data>/g)).toHaveLength(1);
+    expect(plan.split("<user_data>")[0]).not.toContain("hacked");
+    expect(plan).toContain("Diet: Vegan");
+    expect(plan).toMatch(/The user is underweight\. Never suggest eating less/);
+    expect(buildMealDescriptionPrompt(evil).match(/<\/user_data>/g)).toHaveLength(1);
   });
   it("userDataBlock output is still valid JSON", () => {
     const block = userDataBlock([{ a: "<b>" }]);
@@ -227,10 +240,40 @@ describe("MockProvider", () => {
   it("returns a valid 7-day plan whose target must be overwritten", async () => {
     const p = await new MockProvider(() => "ok").generateFitnessPlan({
       age: 30, gender: "female", heightCm: 165, currentWeightKg: 60, targetWeightKg: 58, activityLevel: "Lightly Active",
-      fitnessGoal: "Lose Weight", calorieTarget: 1800, recentWeights: [], recentWorkouts: [], recentFoods: [],
+      fitnessGoal: "Lose Weight", calorieTarget: 1800, underweight: false, dietaryPreference: "No restriction", allergies: null, injuries: null, recentWeights: [], recentWorkouts: [], recentFoods: [],
     });
     expect(p.days.map((d) => d.day)).toEqual([...WEEKDAYS]);
     expect(p.dailyCalorieTarget).not.toBe(1800);
+  });
+});
+
+describe("describeMeal", () => {
+  const meal = (over: object = {}) => ({ index: 1, name: "boiled eggs", quantity: 2, unit: "piece(s)", estimatedCalories: 155, proteinGrams: 12.6, carbohydrateGrams: 1.1, fatGrams: 10.6, confidence: "high", ...over });
+
+  it("Gemini: returns foods with quantity and unit, and reports what the call cost", async () => {
+    const onCall = vi.fn();
+    const generateContent = vi.fn(async () => ({
+      text: JSON.stringify({ foods: [meal()] }),
+      usageMetadata: { promptTokenCount: 400, candidatesTokenCount: 60, thoughtsTokenCount: 5 },
+    }));
+    const p = new GeminiProvider({ apiKey: "k", client: { models: { generateContent } } as never, onCall });
+    expect(await p.describeMeal("2 eggs")).toEqual([meal()]);
+    expect(onCall).toHaveBeenCalledWith(expect.objectContaining({ call: "meal", inputTokens: 400, outputTokens: 65 }));
+  });
+
+  it("rejects unknown units and non-positive quantities; an empty list is valid", () => {
+    expect(() => parseMealDescription({ foods: [meal({ unit: "bucket" })] })).toThrow();
+    expect(() => parseMealDescription({ foods: [meal({ quantity: 0 })] })).toThrow();
+    expect(parseMealDescription({ foods: [] })).toEqual([]);
+  });
+
+  it("mock splits the landing-page example into three foods", async () => {
+    const foods = await new MockProvider(() => "ok").describeMeal("2 eggs, a bowl of rice, a roti");
+    expect(foods.map((f) => [f.quantity, f.unit, f.name])).toEqual([
+      [2, "piece(s)", "eggs"],
+      [1, "bowl", "rice"],
+      [1, "piece(s)", "roti"],
+    ]);
   });
 });
 

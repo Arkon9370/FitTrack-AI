@@ -1,15 +1,16 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Trash2, Dumbbell, UtensilsCrossed, Sparkles, RotateCcw } from "lucide-react";
 import { Card } from "@/components/ui/Card";
-import { Input, Select } from "@/components/ui/Input";
+import { Input, Select, Textarea } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { ProgressInputSchema } from "@/lib/validations/schemas";
 import { fetchJson } from "@/lib/http";
 import { formatISODate, isISODate } from "@/lib/dates";
+import { FOOD_UNITS, maxQuantityFor, MIN_QUANTITY } from "@/lib/calculations/foodLimits";
 import { sumNutrition, foodKey } from "@/lib/calculations/nutrition";
 import type { Confidence, DayEntry, ExerciseInput, FoodInput, Intensity } from "@/types";
 import styles from "./ProgressForm.module.css";
@@ -20,7 +21,8 @@ const INTENSITY_OPTIONS: { value: Intensity; label: string }[] = [
   { value: "vigorous", label: "Vigorous" },
 ];
 
-const UNIT_OPTIONS = ["piece(s)", "cup", "bowl", "gram(s)", "ounce(s)", "tbsp", "slice(s)", "serving"];
+const UNIT_OPTIONS: string[] = [...FOOD_UNITS];
+const MAX_FOODS = 30;
 
 interface Estimate {
   estimatedCalories: number;
@@ -33,11 +35,32 @@ interface Estimate {
 /** A food row in the form; `estimate` is shown only while the row matches what it was estimated for. */
 interface FoodRow extends FoodInput {
   estimate?: Estimate & { key: string };
+  /** Why this row was not accepted; also dropped as soon as the row changes. */
+  problem?: { key: string; message: string };
+}
+
+interface Rejected {
+  index: number;
+  message: string;
+}
+
+/** Puts server messages on the rows they belong to. `index` counts only rows with a name. */
+function markRejected(rows: FoodRow[], rejected: Rejected[]): FoodRow[] {
+  const byIndex = new Map(rejected.map((r) => [r.index, r.message]));
+  let n = -1;
+  return rows.map((row) => {
+    if (!row.foodName.trim()) return row;
+    n++;
+    const message = byIndex.get(n);
+    return message ? { ...row, problem: { key: foodKey(row), message } } : row;
+  });
 }
 
 interface SaveResponse extends DayEntry {
   foodSaved: boolean;
   nutritionWarning: string | null;
+  rejectedFoods: Rejected[];
+  canRetry: boolean;
   error?: string;
 }
 
@@ -89,7 +112,16 @@ export function ProgressForm({ day, today }: ProgressFormProps) {
   const [exercises, setExercises] = useState<ExerciseInput[]>(initial.exercises);
   const [foods, setFoods] = useState<FoodRow[]>(initial.foods);
   const [error, setError] = useState<string | null>(null);
-  const [warning, setWarning] = useState<string | null>(null);
+  const [warning, setWarning] = useState<{ text: string; canRetry: boolean } | null>(null);
+  const [mealText, setMealText] = useState("");
+  const [describing, setDescribing] = useState(false);
+  const [describeNote, setDescribeNote] = useState<string | null>(null);
+
+  // The save button is far below the messages; bring them into view.
+  const messagesRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error || warning) messagesRef.current?.scrollIntoView({ block: "center" });
+  }, [error, warning]);
   const [success, setSuccess] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [estimating, setEstimating] = useState(false);
@@ -137,6 +169,42 @@ export function ProgressForm({ day, today }: ProgressFormProps) {
     router.push(`/progress/new?date=${date}`);
   }
 
+  async function handleDescribe() {
+    setDescribeNote(null);
+    const text = mealText.trim();
+    if (text.length < 3) {
+      setDescribeNote("Describe what you ate first, for example “2 eggs, a bowl of rice, a roti”.");
+      return;
+    }
+    setDescribing(true);
+    const res = await fetchJson<{ foods: (FoodInput & Estimate)[]; rejected: { message: string }[] }>("/api/nutrition/describe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    setDescribing(false);
+    if (!res.ok || !res.data) {
+      setDescribeNote(res.error);
+      return;
+    }
+    const added: FoodRow[] = res.data.foods.map((f) => ({
+      foodName: f.foodName,
+      quantity: f.quantity,
+      unit: f.unit,
+      estimate: { ...f, key: foodKey(f) },
+    }));
+    const kept = foods.filter((f) => f.foodName.trim());
+    if (kept.length + added.length > MAX_FOODS) {
+      setDescribeNote(`A day can have at most ${MAX_FOODS} foods. Remove some first.`);
+      return;
+    }
+    setFoods([...kept, ...added]);
+    setMealText("");
+    if (res.data.rejected.length > 0) {
+      setDescribeNote(`Not added: ${res.data.rejected.map((r) => r.message).join(" ")}`);
+    }
+  }
+
   async function handleEstimate() {
     setError(null);
     const list = cleanFoods();
@@ -150,7 +218,7 @@ export function ProgressForm({ day, today }: ProgressFormProps) {
       return;
     }
     setEstimating(true);
-    const res = await fetchJson<{ foods: (FoodInput & Estimate)[] }>("/api/nutrition", {
+    const res = await fetchJson<{ foods: (FoodInput & Estimate)[]; rejected: Rejected[] }>("/api/nutrition", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ foods: parsed.data.foods }),
@@ -160,9 +228,10 @@ export function ProgressForm({ day, today }: ProgressFormProps) {
       setError(res.error);
       return;
     }
-    const byKey = new Map(res.data.foods.map((f) => [foodKey(f), f]));
+    const { foods: estimated, rejected } = res.data;
+    const byKey = new Map(estimated.map((f) => [foodKey(f), f]));
     setFoods((rows) =>
-      rows.map((row) => {
+      markRejected(rows, rejected).map((row) => {
         const est = byKey.get(foodKey(row));
         return est ? { ...row, estimate: { ...est, key: foodKey(row) } } : row;
       })
@@ -205,8 +274,24 @@ export function ProgressForm({ day, today }: ProgressFormProps) {
 
     router.refresh();
     if (!saved.foodSaved) {
-      // Keep the typed food in the form and let the user retry; never auto-redirect past a warning.
-      setWarning(saved.nutritionWarning ?? "Your food could not be estimated. Your other entries were saved.");
+      // Keep the typed food in the form; never auto-redirect past a warning.
+      setFoods((rows) => markRejected(rows, saved.rejectedFoods ?? []));
+      setWarning({
+        text: saved.nutritionWarning ?? "Your food could not be estimated. Your other entries were saved.",
+        canRetry: saved.canRetry ?? true,
+      });
+      return;
+    }
+    if (saved.rejectedFoods.length > 0) {
+      // Saved rows show stored values; rows left out stay as typed, with the reason.
+      const left = new Map(saved.rejectedFoods.map((r) => [r.index, r.message]));
+      const stored = rowsFromDay(saved).foods;
+      setFoods(
+        foods
+          .filter((f) => f.foodName.trim())
+          .map((row, i) => (left.has(i) ? { ...row, problem: { key: foodKey(row), message: left.get(i)! } } : (stored.shift() ?? row)))
+      );
+      setWarning({ text: saved.nutritionWarning ?? "Some food was not saved.", canRetry: false });
       return;
     }
     // Show stored nutrition for every food row.
@@ -229,30 +314,34 @@ export function ProgressForm({ day, today }: ProgressFormProps) {
     router.refresh();
   }
 
-  const busy = saving || estimating || deleting;
+  const busy = saving || estimating || deleting || describing;
   const unitOptions = (current: string) =>
     (UNIT_OPTIONS.includes(current) ? UNIT_OPTIONS : [...UNIT_OPTIONS, current]).map((u) => ({ value: u, label: u }));
 
   return (
     <form className={styles.form} onSubmit={handleSubmit} noValidate aria-busy={busy || undefined}>
-      {error ? (
-        <div className={styles.errorBanner} role="alert">
-          {error}
-        </div>
-      ) : null}
-      {warning ? (
-        <div className={styles.warningBanner} role="alert">
-          <p>{warning}</p>
-          <Button type="submit" variant="secondary" size="sm" isLoading={saving}>
-            <RotateCcw size={15} aria-hidden="true" /> Retry saving food
-          </Button>
-        </div>
-      ) : null}
-      {success ? (
-        <div className={styles.successBanner} role="status">
-          {success}
-        </div>
-      ) : null}
+      <div ref={messagesRef} className={styles.messages}>
+        {error ? (
+          <div className={styles.errorBanner} role="alert">
+            {error}
+          </div>
+        ) : null}
+        {warning ? (
+          <div className={styles.warningBanner} role="alert">
+            <p>{warning.text}</p>
+            {warning.canRetry ? (
+              <Button type="submit" variant="secondary" size="sm" isLoading={saving}>
+                <RotateCcw size={15} aria-hidden="true" /> Retry saving food
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+        {success ? (
+          <div className={styles.successBanner} role="status">
+            {success}
+          </div>
+        ) : null}
+      </div>
 
       <Card className={styles.section}>
         <h2 className={styles.sectionTitle}>{isExisting ? "Editing a saved day" : "Day"}</h2>
@@ -368,8 +457,29 @@ export function ProgressForm({ day, today }: ProgressFormProps) {
           <Badge tone="accent">AI-estimated, not exact</Badge>
         </div>
 
+        <div className={styles.describe}>
+          <Textarea
+            label="Describe your meal"
+            hint="Adds each food below for you to check before saving"
+            placeholder="2 eggs, a bowl of rice, a roti"
+            rows={2}
+            maxLength={500}
+            value={mealText}
+            onChange={(e) => setMealText(e.target.value)}
+          />
+          <Button type="button" variant="secondary" size="sm" onClick={handleDescribe} isLoading={describing} disabled={busy}>
+            <Sparkles size={16} aria-hidden="true" /> {describing ? "Reading your meal…" : "Add to food list"}
+          </Button>
+          {describeNote ? (
+            <p className={styles.describeNote} role="alert">
+              {describeNote}
+            </p>
+          ) : null}
+        </div>
+
         {foods.map((f, i) => {
           const est = f.estimate && f.estimate.key === foodKey(f) && f.foodName.trim() ? f.estimate : null;
+          const problem = f.problem && f.problem.key === foodKey(f) ? f.problem.message : undefined;
           return (
             <fieldset key={i} className={styles.exerciseRow}>
               <legend className="visually-hidden">Food {i + 1}</legend>
@@ -385,10 +495,11 @@ export function ProgressForm({ day, today }: ProgressFormProps) {
                   label="Quantity"
                   type="number"
                   inputMode="decimal"
-                  min={0.1}
-                  max={1000}
+                  min={MIN_QUANTITY}
+                  max={maxQuantityFor(f.unit)}
                   step="0.1"
                   value={f.quantity}
+                  error={problem}
                   onChange={(e) => updateFood(i, { quantity: Number(e.target.value) })}
                 />
                 <Select

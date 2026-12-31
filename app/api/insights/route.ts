@@ -3,7 +3,7 @@ import { createClient, getAuthenticatedUser } from "@/lib/supabase/server";
 import { fetchProfile } from "@/lib/supabase/queries";
 import { addDays, todayInTimeZone } from "@/lib/dates";
 import { getAIProvider, AIProviderError, aiErrorStatus, type InsightsPromptInput } from "@/lib/ai";
-import { consumeAIQuota, quotaExceededMessage } from "@/lib/server/quota";
+import { consumeAIQuota, quotaExceededMessage, refundAIQuota } from "@/lib/server/quota";
 import { insightsInputHash } from "@/lib/server/insights";
 import { FITNESS_GOAL_LABELS } from "@/types";
 
@@ -95,6 +95,7 @@ export async function GET() {
   try {
     insights = await getAIProvider().generateInsights(input);
   } catch (err) {
+    await refundAIQuota(supabase, "insights");
     if (err instanceof AIProviderError) {
       console.error(`[insights] AI ${err.kind}: ${err.detail ?? ""}`);
       return NextResponse.json({ error: err.message }, { status: aiErrorStatus(err) });

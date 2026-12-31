@@ -22,6 +22,7 @@ COPY instrumentation.ts next.config.ts proxy.ts tsconfig.json ./
 ARG NEXT_PUBLIC_SUPABASE_URL
 ARG NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
 ARG NEXT_PUBLIC_SUPABASE_ANON_KEY
+ARG NEXT_PUBLIC_DEMO_ENABLED
 RUN --mount=type=cache,target=/app/.next/cache \
     test -n "$NEXT_PUBLIC_SUPABASE_URL" || \
     { echo 'NEXT_PUBLIC_SUPABASE_URL is required' >&2; exit 1; }; \

@@ -14,14 +14,13 @@ function supabaseOrigins(): string[] {
 /**
  * Content Security Policy. Next.js injects inline bootstrap scripts, so
  * 'unsafe-inline' is needed for scripts without a nonce setup; everything
- * else is locked to this origin, Supabase (auth from the browser) and Google
- * Fonts. Gemini is only ever called from the server.
+ * else is locked to this origin and Supabase (auth from the browser). Gemini is only ever called from the server.
  */
 const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-  "font-src 'self' data: https://fonts.gstatic.com",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self' data:",
   "img-src 'self' data: blob:",
   `connect-src 'self' ${supabaseOrigins().join(" ")}${isDev ? " ws:" : ""}`.trim(),
   "frame-ancestors 'none'",

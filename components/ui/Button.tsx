@@ -33,7 +33,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         {...rest}
       >
         {isLoading ? <span className={styles.spinner} aria-hidden="true" /> : null}
-        <span>{children}</span>
+        <span className={styles.label}>{children}</span>
       </button>
     );
   }
@@ -68,7 +68,7 @@ export function LinkButton({
         className || "",
       ].join(" ")}
     >
-      <span>{children}</span>
+      <span className={styles.label}>{children}</span>
     </Link>
   );
 }

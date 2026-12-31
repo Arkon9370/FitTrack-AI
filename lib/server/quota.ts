@@ -35,3 +35,17 @@ export async function consumeAIQuota(
   if (!row) throw new Error("consume_ai_quota returned no row");
   return { allowed: row.allowed, used: row.used, limit: row.daily_limit };
 }
+
+/**
+ * Gives back the unit consumed for a call that produced nothing for the user.
+ * The database caps refunds per day. Never throws: the caller is already
+ * reporting a failure, and a missed refund must not hide it.
+ */
+export async function refundAIQuota(supabase: SupabaseClient<Database>, kind: QuotaKind): Promise<void> {
+  try {
+    const { error } = await supabase.rpc("refund_ai_quota", { p_kind: kind });
+    if (error) console.error(`[quota] refund ${kind} failed`, error);
+  } catch (err) {
+    console.error(`[quota] refund ${kind} failed`, err);
+  }
+}

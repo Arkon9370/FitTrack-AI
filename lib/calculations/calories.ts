@@ -20,9 +20,22 @@ export type BMICategory =
   | "Overweight"
   | "Obesity";
 
+/** Adult BMI below this is underweight (WHO). Not valid for under-18s. */
+export const HEALTHY_BMI_MIN = 18.5;
+
+/** Unrounded, so the 18.5 boundary is exact. */
+function rawBMI(weightKg: number, heightCm: number): number {
+  return weightKg / (heightCm / 100) ** 2;
+}
+
+/** Lowest adult weight (kg, one decimal, rounded up) that is not underweight for this height. */
+export function minHealthyWeightKg(heightCm: number): number {
+  return Math.ceil(HEALTHY_BMI_MIN * (heightCm / 100) ** 2 * 10) / 10;
+}
+
 /** Informational category only — never presented as a diagnosis. */
 export function bmiCategory(bmi: number): BMICategory {
-  if (bmi < 18.5) return "Underweight";
+  if (bmi < HEALTHY_BMI_MIN) return "Underweight";
   if (bmi < 25) return "Healthy Weight";
   if (bmi < 30) return "Overweight";
   return "Obesity";
@@ -126,10 +139,25 @@ export function calculateExerciseCalories(
   return Math.round(caloriesPerMinute * durationMinutes);
 }
 
+const SECONDS_PER_REP = 5;
+
+function setsRepsMinutes(sets: number, reps: number): number {
+  return Math.max(1, (sets * reps * SECONDS_PER_REP) / 60);
+}
+
+/** Minutes one logged exercise counts for: its duration, else derived from sets and reps. */
+export function exerciseMinutes(ex: { durationMinutes?: number | null; sets?: number | null; reps?: number | null }): number {
+  if (ex.durationMinutes && ex.durationMinutes > 0) return ex.durationMinutes;
+  if (ex.sets && ex.reps) return setsRepsMinutes(ex.sets, ex.reps);
+  return 0;
+}
+
+/** More exercise than a day's waking hours is a typo, not a workout. */
+export const MAX_EXERCISE_MINUTES_PER_DAY = 16 * 60;
+
 /**
- * Fallback estimate when only sets/reps are provided (no duration).
- * Assumes ~35 seconds of work per rep (lift + reset) to derive an
- * approximate duration, then reuses the MET formula. Always low confidence.
+ * Fallback when only sets/reps are given: about 5 seconds per rep, at least one
+ * minute, then the MET formula. Rest between sets is not counted.
  */
 export function estimateCaloriesFromSetsReps(
   sets: number,
@@ -137,14 +165,40 @@ export function estimateCaloriesFromSetsReps(
   intensity: Intensity,
   bodyWeightKg: number
 ): number {
-  const estimatedSeconds = sets * reps * 5; // ~5s per rep, conservative
-  const estimatedMinutes = Math.max(1, estimatedSeconds / 60);
-  return calculateExerciseCalories(intensity, estimatedMinutes, bodyWeightKg);
+  return calculateExerciseCalories(intensity, setsRepsMinutes(sets, reps), bodyWeightKg);
+}
+
+/**
+ * Why the goal's deficit or surplus was not applied:
+ * - minor: under 18, always maintenance
+ * - underweight: adult BMI below 18.5, so never a deficit
+ * - goal_reached: the current weight is already at or past the target
+ */
+export type TargetAdjustment = "minor" | "underweight" | "goal_reached";
+
+function targetAdjustment(
+  p: { age: number; heightCm: number; fitnessGoal: FitnessGoal; targetWeightKg?: number },
+  weightKg: number
+): TargetAdjustment | null {
+  const { fitnessGoal: goal, targetWeightKg: target } = p;
+  if (goal === "maintain_weight" || goal === "improve_fitness") return null;
+  if (p.age < ADULT_AGE) return "minor";
+  if (goal === "lose_weight") {
+    if (rawBMI(weightKg, p.heightCm) < HEALTHY_BMI_MIN) return "underweight";
+    if (target !== undefined && weightKg <= target) return "goal_reached";
+  }
+  if (goal === "gain_weight" && target !== undefined && weightKg >= target) return "goal_reached";
+  return null;
+}
+
+export function isUnderweightAdult(age: number, heightCm: number, weightKg: number): boolean {
+  return age >= ADULT_AGE && rawBMI(weightKg, heightCm) < HEALTHY_BMI_MIN;
 }
 
 /**
  * Full deterministic chain used everywhere a target is shown or stored:
- * BMR (Mifflin-St Jeor) → TDEE (activity) → goal-adjusted, age-aware, clamped target.
+ * BMR (Mifflin-St Jeor) → TDEE (activity) → goal-adjusted, clamped target.
+ * With an `adjustment`, the target is maintenance and the UI says why.
  */
 export function calorieTargetForProfile(
   profile: {
@@ -153,10 +207,13 @@ export function calorieTargetForProfile(
     heightCm: number;
     activityLevel: ActivityLevel;
     fitnessGoal: FitnessGoal;
+    targetWeightKg?: number;
   },
   weightKg: number
-): { bmr: number; tdee: number; target: number } {
+): { bmr: number; tdee: number; target: number; adjustment: TargetAdjustment | null } {
   const bmr = calculateBMR(weightKg, profile.heightCm, profile.age, profile.gender);
   const tdee = calculateTDEE(bmr, profile.activityLevel);
-  return { bmr, tdee, target: estimateCalorieTarget(tdee, profile.fitnessGoal, profile.age) };
+  const adjustment = targetAdjustment(profile, weightKg);
+  const goal = adjustment ? "maintain_weight" : profile.fitnessGoal;
+  return { bmr, tdee, target: estimateCalorieTarget(tdee, goal, profile.age), adjustment };
 }

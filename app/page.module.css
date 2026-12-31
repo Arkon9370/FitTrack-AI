@@ -20,7 +20,6 @@
 
 .heroInner {
   position: relative;
-  max-width: 760px;
 }
 
 .eyebrow {
@@ -52,12 +51,14 @@
 
 .heroActions {
   display: flex;
+  align-items: center;
   gap: var(--space-4);
   flex-wrap: wrap;
 }
 
 .features {
-  padding: var(--space-8) 0 var(--space-6);
+  /* vertical only: keep .container's side gutter */
+  padding-block: var(--space-8) var(--space-6);
 }
 
 .sectionTitle {

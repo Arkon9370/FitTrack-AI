@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This document describes how FitTrack AI is built: its components, how data moves through them, the main design decisions and their reasons, how it is deployed, and its known limitations. It is intended for anyone maintaining or extending the code. For installation and usage, see the [README](../README.md).
+This document describes how FitTrack AI is built: its components, how data moves through them, the main design decisions and their reasons, how it is deployed, and its known limitations. It is intended for anyone maintaining or extending the code. For installation, see [SETUP.md](SETUP.md).
 
 ## Table of contents
 
@@ -26,7 +26,33 @@ FitTrack AI is a single Next.js 16 application (App Router, React 19, TypeScript
 
 The guiding rule is that anything that can be calculated exactly is calculated in application code, and AI is used only for interpretation: estimating nutrition from a text description, summarising trends and writing a weekly plan.
 
-The system component diagram, the data-flow diagram for saving a day and the database diagram are in the README's [Architecture](../README.md#architecture) section and are not repeated here.
+The browser talks only to the Next.js application and, for sign-in, to Supabase Auth using the publishable key. All AI calls happen on the server.
+
+```mermaid
+flowchart LR
+    Browser["Browser<br/>React client components"]
+    subgraph Vercel["Next.js application"]
+        Proxy["proxy.ts<br/>session refresh and route protection"]
+        Pages["Server pages<br/>dashboard, progress, plans, profile"]
+        API["Route handlers<br/>/api/*"]
+        Calc["lib/calculations<br/>BMI, BMR, TDEE, MET, totals"]
+        AI["lib/ai<br/>AIProvider: Gemini or mock"]
+    end
+    subgraph Supabase["Supabase"]
+        Auth["Auth"]
+        DB[("Postgres<br/>tables, RLS, functions")]
+    end
+    Gemini["Google Gemini API"]
+
+    Browser --> Proxy --> Pages
+    Browser --> API
+    Browser -- "sign-in, publishable key" --> Auth
+    Pages --> DB
+    API --> Calc
+    API --> AI --> Gemini
+    API --> DB
+    Proxy --> Auth
+```
 
 ## Components
 
@@ -79,15 +105,98 @@ The schema is defined only by the versioned migrations in [supabase/migrations](
 
 | Table | Purpose | Ownership rule |
 |---|---|---|
-| `profiles` | One row per user: body data, goal, time zone, display name | `user_id = auth.uid()` |
+| `profiles` | One row per user: body data, goal, time zone, display name, diet, allergies, injuries | `user_id = auth.uid()` |
 | `daily_logs` | One row per user per calendar day, with totals | `user_id = auth.uid()`; unique `(user_id, log_date)` |
 | `exercises` | Exercises of a day, with calculated calories and display order | Through the parent daily log |
 | `food_entries` | Food of a day, with estimated calories, macronutrients, confidence and display order | Through the parent daily log |
 | `fitness_plans` | One plan per user per week | `user_id = auth.uid()`; unique `(user_id, week_start)` |
 | `ai_limits` | Daily limit per AI kind (nutrition, insights, plan) | Readable by signed-in users; not writable through the API |
-| `ai_usage` | Per-user daily counters | Readable by the owner; writable only by `consume_ai_quota()` |
+| `ai_usage` | Per-user daily counters | Readable by the owner; writable only by `consume_ai_quota()` and `refund_ai_quota()` |
 | `insight_cache` | Last insights and the hash of the input that produced them | `user_id = auth.uid()` |
 | `nutrition_estimates` | Preview estimates keyed by a hash of the food description | `user_id = auth.uid()` |
+
+Every table has Row Level Security enabled. Child rows (exercises and food) are owned through their daily log.
+
+```mermaid
+erDiagram
+    AUTH_USERS ||--|| PROFILES : "has"
+    AUTH_USERS ||--o{ DAILY_LOGS : "logs"
+    DAILY_LOGS ||--o{ EXERCISES : "contains"
+    DAILY_LOGS ||--o{ FOOD_ENTRIES : "contains"
+    AUTH_USERS ||--o{ FITNESS_PLANS : "has"
+    AUTH_USERS ||--o{ AI_USAGE : "consumes"
+    AI_LIMITS ||--o{ AI_USAGE : "limits"
+    AUTH_USERS ||--o| INSIGHT_CACHE : "caches"
+    AUTH_USERS ||--o{ NUTRITION_ESTIMATES : "caches"
+
+    PROFILES {
+        uuid user_id FK
+        smallint age
+        numeric current_weight_kg
+        numeric target_weight_kg
+        text activity_level
+        text fitness_goal
+        text timezone
+        text display_name
+        text dietary_preference
+        text allergies
+        text injuries
+    }
+    DAILY_LOGS {
+        uuid id PK
+        uuid user_id FK
+        date log_date
+        numeric weight_kg
+        int calories_consumed
+        int calories_burned
+    }
+    EXERCISES {
+        uuid id PK
+        uuid daily_log_id FK
+        text exercise_name
+        text intensity
+        int estimated_calories
+    }
+    FOOD_ENTRIES {
+        uuid id PK
+        uuid daily_log_id FK
+        text food_name
+        int estimated_calories
+        numeric protein_g
+        text confidence
+    }
+    FITNESS_PLANS {
+        uuid id PK
+        uuid user_id FK
+        date week_start
+        int calorie_target
+        jsonb plan_json
+        text profile_key
+    }
+    AI_LIMITS {
+        text kind PK
+        int daily_limit
+    }
+    AI_USAGE {
+        uuid user_id FK
+        date usage_date
+        text kind FK
+        int count
+        int refunded
+    }
+    INSIGHT_CACHE {
+        uuid user_id PK
+        text input_hash
+        jsonb insights
+    }
+    NUTRITION_ESTIMATES {
+        uuid user_id FK
+        text description_key
+        int estimated_calories
+    }
+```
+
+The diagram shows the main columns only. The full schema is defined by the migrations in [supabase/migrations](../supabase/migrations).
 
 SQL functions:
 
@@ -96,6 +205,8 @@ SQL functions:
 | `save_daily_log` | Invoker (runs as the user, RLS applies) | Saves a day atomically: upserts the log, replaces exercises and food when given, recalculates totals from stored rows, synchronises the profile weight |
 | `delete_daily_log` | Invoker | Deletes a day and resynchronises the profile weight |
 | `consume_ai_quota` | Definer, empty `search_path` | Atomically increments the caller's counter if under the limit |
+| `refund_ai_quota` | Definer, empty `search_path` | Gives back one unit after a failed AI call. The app holds no service key, so a user could call it directly; refunds are capped at one day's limit for that reason |
+| `_ai_daily_limit` | Definer, not callable by users | The caller's limit; a quarter for anonymous demo accounts |
 | `_sync_profile_weight`, `_user_local_date` | Invoker | Internal helpers for weight synchronisation |
 
 Migration history:
@@ -109,22 +220,67 @@ Migration history:
 | `20261204000400_save_daily_log_rpc.sql` | `save_daily_log`, display order columns, text length checks |
 | `20261204000500_ai_quotas_and_caches.sql` | AI limits, usage counters, insight and nutrition caches |
 | `20261204000600_weight_sync_rules.sql` | Stricter weight synchronisation; `delete_daily_log` |
+| `20261223000000_profile_needs_plan_freshness_quota_refund.sql` | Diet, allergies and injuries; plan `profile_key`; `refund_ai_quota`; lower limits for demo accounts |
 
 ## Data flows
 
 ### Saving a day
 
-The flow is shown in the README's [data flow](../README.md#data-flow-when-saving-a-day) and [sequence](../README.md#main-request-sequence-saving-a-day) diagrams. Key rules:
+Food is resolved before anything is written. Only new or changed food is sent to the AI, and the whole day is then written in one transaction.
+
+```mermaid
+flowchart TD
+    A["Form submitted<br/>weight, exercises, food"] --> B["Validate with Zod<br/>reject future dates"]
+    B --> C["Calculate exercise calories<br/>(MET formula)"]
+    B --> D{"Food line unchanged<br/>from the stored day?"}
+    D -- "yes" --> E["Reuse stored values"]
+    D -- "no" --> F{"Fresh preview<br/>estimate cached?"}
+    F -- "yes" --> G["Reuse preview estimate"]
+    F -- "no" --> H["Consume daily quota,<br/>call AI for these lines only"]
+    H -- "success" --> I["Check item count and order"]
+    H -- "failure or limit" --> J["Keep stored food unchanged"]
+    E --> K["save_daily_log RPC<br/>one transaction under RLS"]
+    G --> K
+    I --> K
+    J --> K
+    C --> K
+    K --> L["Totals recalculated<br/>from stored rows"]
+```
+
+```mermaid
+sequenceDiagram
+    participant U as Browser
+    participant R as POST /api/progress
+    participant S as Supabase (as the user)
+    participant G as AI provider
+
+    U->>R: Day: date, weight, exercises, food
+    R->>S: Verify session, load profile and stored day
+    R->>S: Look up cached preview estimates
+    alt new or changed food
+        R->>S: consume_ai_quota('nutrition')
+        R->>G: Estimate only the new or changed items
+        G-->>R: One estimate per item, in order
+    end
+    R->>S: save_daily_log(...) in one transaction
+    S-->>R: Day with recalculated totals
+    R-->>U: 200 (or 429 with a partial save if the daily limit was reached)
+```
+
+Key rules:
 
 1. An omitted field keeps the stored value; `null` weight or an empty list removes it. The form always sends the whole day, so what the form shows is what is saved.
 2. Food nutrition is resolved before any write. Unchanged lines reuse stored values; previewed lines reuse the server-side preview cache; only the remaining lines go to the AI.
 3. If food cannot be estimated (AI failure, daily limit, or a database error during the quota check), `save_daily_log` is called with `p_foods = null`, so the stored food and its total stay unchanged while weight and exercises are saved.
-4. Totals are always recalculated in SQL from the stored rows.
-5. The profile's current weight follows a logged weight only when the weight changed, it is the newest logged weight, and the day is not older than the last profile edit. Clearing or deleting the newest weight falls back to the previous one.
+4. An unbelievable estimate (for example 6,000 kcal for one food) drops that food only. It is named in the response, and the rest of the list is saved.
+5. Totals are always recalculated in SQL from the stored rows.
+6. The profile's current weight follows a logged weight only when the weight changed, it is the newest logged weight, and the day is not older than the last profile edit. Clearing or deleting the newest weight falls back to the previous one.
 
 ### Nutrition preview
 
 `POST /api/nutrition` resolves estimates the same way (cache first, then AI with a quota check) and stores AI results in `nutrition_estimates`, keyed by a SHA-256 hash of the normalised "quantity, unit, name" text. A later save finds them by the same key, so no calorie number sent by the browser is ever trusted. Estimates older than 24 hours are not reused.
+
+`POST /api/nutrition/describe` splits a sentence into food lines with estimates. The lines go back to the form for checking; nothing is logged. Their estimates go into the same cache, so saving the lines unchanged makes no second AI call.
 
 ### Insights
 
@@ -141,7 +297,7 @@ sequenceDiagram
 
     B->>P: { force }
     P->>S: Load profile, week bounds from the user time zone
-    alt plan exists for this week and not forced
+    alt plan for this week still matches the profile, and not forced
         P-->>B: Saved plan (no AI call)
     else
         P->>P: Calculate calorie target (BMR, TDEE, goal, age)
@@ -149,32 +305,46 @@ sequenceDiagram
         P->>S: consume_ai_quota('plan')
         P->>G: Profile, target and delimited history
         G-->>P: Plan JSON
-        P->>P: Validate 7 days Monday to Sunday, replace calorie target
+        P->>P: Validate 7 days, remove meals that break the diet or allergies, replace calorie target
         P->>S: Upsert fitness_plans (user, week_start)
         P-->>B: Plan
     end
 ```
 
+A plan stores `profile_key`, a hash of the goal, activity, target weight, height, gender, adult or minor, diet, allergies and injuries. It is out of date when that hash changes or the calorie target moves by 100 kcal or more. Smaller changes, such as normal daily weight changes, do not count.
+
+### Safety rules
+
+These are enforced in code (`lib/calculations/calories.ts`, `lib/dietaryNeeds.ts`), not left to the model:
+
+1. An adult with a BMI below 18.5 never gets a calorie deficit. An adult cannot set a lower target weight that is underweight.
+2. Under-18s always get maintenance calories.
+3. Once the target weight is reached, the target becomes maintenance.
+4. Meals that clearly conflict with the diet or allergies are removed from a generated plan. This matches words, so it cannot know every ingredient; the page tells the user to check labels.
+
 ## AI layer
 
-1. **Interface.** Route handlers call `getAIProvider()` and the `AIProvider` interface (`analyzeNutrition`, `generateFitnessPlan`, `generateInsights`). No other file imports the Gemini SDK.
+1. **Interface.** Route handlers call `getAIProvider()` and the `AIProvider` interface (`analyzeNutrition`, `describeMeal`, `generateFitnessPlan`, `generateInsights`). No other file imports the Gemini SDK.
 2. **Providers.** `GeminiProvider` (default model `gemini-3.5-flash-lite`, overridable with `GEMINI_MODEL`) and `MockProvider` (deterministic, with failure modes for testing). The mock is refused when `VERCEL_ENV=production`.
 3. **Requests.** JSON responses are requested with a response schema, a token cap, a 25-second timeout and one retry for server errors and timeouts. Rate-limit responses are not retried.
-4. **Untrusted text.** Food and exercise names are JSON-encoded inside a `<user_data>` block, with `<` and `>` escaped so the text cannot close the block. The prompt tells the model to treat the block as data only.
-5. **Validation.** Output is parsed with Zod. Strings and numbers are bounded. Nutrition must contain exactly one item per input, in order. Plans must contain exactly seven days, Monday to Sunday. Nothing is partially accepted.
-6. **Errors.** `AIProviderError` carries a fixed user-facing message and a separate `detail` that is only logged on the server.
+4. **Untrusted text.** Food and exercise names, meal descriptions, allergies and injuries are JSON-encoded inside a `<user_data>` block, with `<` and `>` escaped so the text cannot close the block. The prompt tells the model to treat the block as data only.
+5. **Validation.** Output is parsed with Zod. Strings and numbers are bounded. Nutrition must contain exactly one item per input, in order. Plans must contain exactly seven days, Monday to Sunday. A malformed answer is rejected as a whole.
+6. **Errors.** `AIProviderError` carries a fixed user-facing message and a separate `detail` that is only logged on the server. The failed call is refunded.
+7. **Cost and speed.** Each call logs its duration and token counts, never its text.
+8. **Accuracy.** [evals](../evals/README.md) scores estimates against USDA values and compares the prompt with a short baseline. It has not been run against Gemini yet.
 
 ## Security model
 
 | Concern | Measure |
 |---|---|
 | Data isolation | Row Level Security on every table; child rows checked through the parent log; `with check` on updates |
-| Privileged operations | Only `consume_ai_quota` is `security definer`; it takes the user from `auth.uid()` and the limit from `ai_limits`, never from parameters, and anonymous callers cannot execute it |
+| Privileged operations | Only the quota functions are `security definer`; they take the user from `auth.uid()` and the limit from `ai_limits`, never from parameters, and signed-out callers cannot execute them |
 | Secrets | Gemini key is server-only; the browser holds only the publishable key; no secret or service-role key is used |
 | Input validation | Zod on every route; database check constraints on ranges and text lengths |
 | Redirects | `safeRedirectPath` accepts only same-origin relative paths (rejects `//host`, backslashes, control characters and absolute URLs) |
 | Headers | Content-Security-Policy, `frame-ancestors 'none'`, HSTS, `nosniff`, referrer and permissions policies; `x-powered-by` disabled |
 | AI cost | Per-user daily limits enforced atomically in Postgres; HTTP 429 when exceeded |
+| Demo accounts | Off by default. Supabase anonymous users with their own rows under RLS, a quarter of the AI limits, and Supabase's own per-IP sign-in limit |
 | Password change | Supabase "secure password change" setting requires a recent sign-in |
 | Error messages | Generic messages to users; details logged on the server only |
 
@@ -201,7 +371,7 @@ sequenceDiagram
 ## Deployment
 
 1. **Topology.** Vercel runs the Next.js application (Node.js 24). Supabase hosts Postgres and Auth. Gemini is called from Vercel functions.
-2. **Configuration.** Environment variables are validated at server start by `instrumentation.ts`; see the README's [configuration](../README.md#configuration) table.
+2. **Configuration.** Environment variables are validated at server start by `instrumentation.ts`; see [SETUP.md](SETUP.md#configuration).
 3. **Function duration.** AI routes set `maxDuration = 60` seconds; each Gemini attempt is capped at 25 seconds with at most one retry.
 4. **Database changes.** Apply migrations with `npx supabase db push` before deploying code that depends on them. Migrations only add or replace objects, so the running version keeps working on the newer schema.
 5. **Health.** `GET /api/health` reports `ok` or `error` for the application, configuration and database without revealing configuration values.
@@ -218,7 +388,7 @@ The step-by-step procedure is in [DEPLOYMENT.md](DEPLOYMENT.md).
 | End to end | Playwright | Local Supabase stack with email inbox | Full user workflows on desktop and a 360 px mobile viewport |
 | Smoke | Vitest, Node.js script | Live services | One real Gemini call per function; read-only checks of a deployed URL |
 
-Results and commands are listed in the README's [Testing](../README.md#testing) section.
+Commands are in [SETUP.md](SETUP.md#tests); results are in the [README](../README.md#tests).
 
 ## Limitations
 
@@ -229,12 +399,15 @@ Results and commands are listed in the README's [Testing](../README.md#testing) 
 5. The insight cache keeps only the latest result per user.
 6. Supabase's built-in email sender is limited to organisation members and about two emails per hour.
 7. The Content-Security-Policy allows inline scripts because Next.js injects inline bootstrap scripts and no nonce setup is configured.
-8. The live Gemini path and the GitHub Actions workflow have not yet been run (see the README's [Project status](../README.md#project-status)).
+8. The live Gemini path and the GitHub Actions workflow have not yet been run (see the [README](../README.md#status)).
 
 ## Related documents
 
 | Document | Purpose |
 |---|---|
-| [README.md](../README.md) | Overview, setup, configuration, user guide, API reference and testing |
+| [README.md](../README.md) | Overview, status and test results |
+| [SETUP.md](SETUP.md) | Installation, configuration, tests and troubleshooting |
+| [USER_GUIDE.md](USER_GUIDE.md) | Using the application |
+| [API.md](API.md) | Endpoints |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Production deployment runbook |
 | [PLAN.md](PLAN.md) | Historical record of the completion work |

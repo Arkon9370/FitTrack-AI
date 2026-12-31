@@ -287,6 +287,52 @@ describe("consume_ai_quota", () => {
   });
 });
 
+describe("refund_ai_quota", () => {
+  beforeEach(async () => {
+    await db.admin("delete from public.ai_usage where user_id in ($1, $2)", [userA, userB]);
+    await db.admin("update public.ai_limits set daily_limit = 2 where kind = 'plan'");
+  });
+  const rpc = (userId: string | null, fn: string, kind = "plan") =>
+    db.as(userId, async (q) => (await q<Record<string, unknown>>(`select * from public.${fn}($1)`, [kind])).rows[0]);
+  const refund = async (userId: string | null, kind?: string) => (await rpc(userId, "refund_ai_quota", kind)).refund_ai_quota;
+
+  it("gives back one unit, and nothing when nothing was used", async () => {
+    expect(await refund(userA)).toBe(false);
+    await rpc(userA, "consume_ai_quota");
+    expect(await refund(userA)).toBe(true);
+    expect(await refund(userA)).toBe(false);
+    expect(await rpc(userA, "consume_ai_quota")).toMatchObject({ allowed: true, used: 1 });
+  });
+
+  it("calling it directly gets a user at most twice the daily limit", async () => {
+    let granted = 0;
+    for (let i = 0; i < 12; i++) {
+      if ((await rpc(userA, "consume_ai_quota")).allowed) granted++;
+      await refund(userA);
+    }
+    expect(granted).toBe(4);
+  });
+
+  it("only affects the caller, and needs a session", async () => {
+    await rpc(userA, "consume_ai_quota");
+    expect(await refund(userB)).toBe(false);
+    expect(await rpc(userA, "consume_ai_quota")).toMatchObject({ used: 2 });
+    expect((await pgError(() => refund(null)))?.message).toMatch(/permission denied/i);
+    expect((await pgError(() => db.as(userA, (q) => q("select public._ai_daily_limit('plan')"))))?.message).toMatch(/permission denied/i);
+  });
+
+  it("anonymous demo sessions get a quarter of the limit, never less than one", async () => {
+    await db.admin("update public.ai_limits set daily_limit = 40 where kind = 'nutrition'");
+    const limitFor = (kind: string) =>
+      db.as(userA, async (q) => {
+        await q("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: userA, role: "authenticated", is_anonymous: true })]);
+        return (await q<{ daily_limit: number }>("select * from public.consume_ai_quota($1)", [kind])).rows[0].daily_limit;
+      });
+    expect(await limitFor("nutrition")).toBe(10);
+    expect(await limitFor("plan")).toBe(1);
+  });
+});
+
 describe("cache tables are per-user", () => {
   it("insight_cache and nutrition_estimates are isolated", async () => {
     await db.as(userA, async (q) => {

@@ -1,6 +1,6 @@
-import type { NutritionAnalysis, WeeklyPlan } from "@/types";
+import type { DescribedFood, NutritionAnalysis, WeeklyPlan } from "@/types";
 import { WEEKDAYS } from "@/lib/dates";
-import { parseInsightsResponse, parseNutritionResponse, parsePlanResponse } from "./parse";
+import { parseInsightsResponse, parseMealDescription, parseNutritionResponse, parsePlanResponse } from "./parse";
 import {
   AIProviderError,
   type AIErrorKind,
@@ -42,6 +42,7 @@ const KCAL_PER_UNIT: [RegExp, number][] = [
   [/oat/i, 150],
   [/dal|lentil/i, 230],
   [/salad/i, 35],
+  [/bread|toast/i, 100],
 ];
 
 function kcalFor(item: NutritionInputItem): number {
@@ -50,12 +51,55 @@ function kcalFor(item: NutritionInputItem): number {
   return Math.round(perUnit * item.quantity * unitFactor);
 }
 
+const NUMBER_WORDS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, half: 0.5 };
+const UNIT_WORDS: [RegExp, string][] = [
+  [/^(?:cups?|glass(?:es)?|mugs?)$/i, "cup"],
+  [/^bowls?$/i, "bowl"],
+  [/^(?:g|grams?)$/i, "gram(s)"],
+  [/^slices?$/i, "slice(s)"],
+  [/^(?:tbsp|tablespoons?)$/i, "tbsp"],
+];
+
+/** "2 eggs, a bowl of rice" → [{2, piece(s), eggs}, {1, bowl, rice}]. Only parts naming a known food. */
+function splitDescription(text: string): NutritionInputItem[] {
+  return text
+    .split(/,|;|\n|\band\b|\bwith\b/i)
+    .map((part) => part.trim().replace(/^(?:i (?:had|ate)|had|ate)\s+/i, ""))
+    .filter((part) => KCAL_PER_UNIT.some(([re]) => re.test(part)) || /\[mock:/.test(part))
+    .map((part) => {
+      const tokens = part.split(/\s+/);
+      let quantity = 1;
+      const first = tokens[0].toLowerCase();
+      if (/^\d+(?:\.\d+)?$/.test(first) || first in NUMBER_WORDS) {
+        quantity = NUMBER_WORDS[first] ?? Number(first);
+        tokens.shift();
+      }
+      const unit = UNIT_WORDS.find(([re]) => re.test(tokens[0] ?? ""))?.[1];
+      if (unit) tokens.shift();
+      if (/^of$/i.test(tokens[0] ?? "")) tokens.shift();
+      return { foodName: tokens.join(" ") || part, quantity, unit: unit ?? "piece(s)" };
+    });
+}
+
 const round1 = (n: number) => Math.round(n * 10) / 10;
+
+function estimate(item: NutritionInputItem, i: number) {
+  const kcal = kcalFor(item);
+  return {
+    index: i + 1,
+    name: item.foodName.slice(0, 150),
+    estimatedCalories: kcal,
+    proteinGrams: round1((kcal * 0.2) / 4),
+    carbohydrateGrams: round1((kcal * 0.5) / 4),
+    fatGrams: round1((kcal * 0.3) / 9),
+    confidence: (/gram/i.test(item.unit) ? "high" : "medium") as "high" | "medium",
+  };
+}
 
 export class MockProvider implements AIProvider {
   readonly name = "mock";
   /** Number of calls per method — handy for asserting "AI was not called". */
-  readonly calls = { analyzeNutrition: 0, generateFitnessPlan: 0, generateInsights: 0 };
+  readonly calls = { analyzeNutrition: 0, describeMeal: 0, generateFitnessPlan: 0, generateInsights: 0 };
 
   constructor(private readonly mode: () => MockMode = () => readMode()) {}
 
@@ -70,20 +114,16 @@ export class MockProvider implements AIProvider {
     this.calls.analyzeNutrition++;
     if (items.length === 0) return { foods: [] };
     const mode = this.check(items.map((i) => i.foodName));
-    const foods = items.map((item, i) => {
-      const kcal = kcalFor(item);
-      return {
-        index: i + 1,
-        name: item.foodName.slice(0, 150),
-        estimatedCalories: kcal,
-        proteinGrams: round1((kcal * 0.2) / 4),
-        carbohydrateGrams: round1((kcal * 0.5) / 4),
-        fatGrams: round1((kcal * 0.3) / 9),
-        confidence: (/gram/i.test(item.unit) ? "high" : "medium") as "high" | "medium",
-      };
-    });
+    const foods = items.map(estimate);
     // "invalid" drops the last item so the count check must reject it.
     return parseNutritionResponse({ foods: mode === "invalid" ? foods.slice(0, -1) : foods }, items.length);
+  }
+
+  async describeMeal(text: string): Promise<DescribedFood[]> {
+    this.calls.describeMeal++;
+    const mode = this.check([text]);
+    const foods = splitDescription(text).map((item, i) => ({ ...estimate(item, i), quantity: item.quantity, unit: item.unit }));
+    return parseMealDescription(mode === "invalid" ? { foods: null } : { foods });
   }
 
   async generateFitnessPlan(input: FitnessPlanPromptInput): Promise<WeeklyPlan> {

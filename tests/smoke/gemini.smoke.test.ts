@@ -28,10 +28,17 @@ describe.skipIf(!key)(`Gemini live smoke (${model})`, () => {
     console.log("nutrition:", out.foods.map((f) => `${f.name}: ${f.estimatedCalories} kcal (${f.confidence})`).join("; "));
   }, 70_000);
 
+  it("describeMeal splits a sentence into foods", async () => {
+    const foods = await provider.describeMeal("2 eggs, a bowl of rice, a roti");
+    expect(foods).toHaveLength(3);
+    console.log("meal:", foods.map((f) => `${f.quantity} ${f.unit} ${f.name}: ${f.estimatedCalories} kcal`).join("; "));
+  }, 70_000);
+
   it("generateFitnessPlan returns 7 days Monday→Sunday", async () => {
     const plan = await provider.generateFitnessPlan({
       age: 30, gender: "female", heightCm: 165, currentWeightKg: 62, targetWeightKg: 58,
       activityLevel: "Moderately Active", fitnessGoal: "Lose Weight", calorieTarget: 1800,
+      underweight: false, dietaryPreference: "Vegetarian (no eggs)", allergies: "peanuts", injuries: "sore left knee",
       recentWeights: [{ date: "2026-12-01", weightKg: 62.2 }],
       recentWorkouts: [{ date: "2026-12-01", exerciseName: "Running", intensity: "moderate" }],
       recentFoods: [{ date: "2026-12-01", foodName: "Rice", calories: 205 }],

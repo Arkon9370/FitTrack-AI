@@ -56,7 +56,7 @@ node --version                # v24.x
 npm ci
 npm run verify                # typecheck + lint + unit/API tests + DB tests + production build
 ```
-Expected result: the command finishes without errors (188 unit and API tests, 39 database tests, then a successful `next build`).
+Expected result: the command finishes without errors (all unit, API and database tests pass, then `next build` succeeds).
 
 **1.3 Confirm there are no known vulnerabilities in production dependencies.**
 ```bash
@@ -83,10 +83,10 @@ git ls-files | grep -E '^\.env' # expected: only .env.local.example
 
 **2.1 Push the release branch.**
 ```bash
-git push -u origin complete-v1
+git push -u origin <your-branch>
 ```
 
-**2.2 Open a pull request** into `main` on GitHub (from `complete-v1` into `main`).
+**2.2 Open a pull request** into `main` on GitHub (from your branch into `main`).
 
 **2.3 Wait for CI.** `.github/workflows/ci.yml` runs two jobs. Neither needs any secrets.
 - *Typecheck, lint, unit/API tests, build*: also runs the DB tests on an in-process Postgres and a production `npm audit`.
@@ -115,7 +115,7 @@ Do **not** copy the secret key (`sb_secret_...`) or the legacy `service_role` ke
 ```bash
 npx supabase login                                   # opens the browser
 npx supabase link --project-ref <project-ref>        # the ref is in the dashboard URL; enter the DB password
-npx supabase db push --dry-run                       # lists the 7 migrations it will apply
+npx supabase db push --dry-run                       # lists the 8 migrations it will apply
 npx supabase db push                                 # applies them
 ```
 The migrations, applied in filename order:
@@ -129,12 +129,13 @@ The migrations, applied in filename order:
 | `20261204000400_save_daily_log_rpc.sql` | Atomic day save under RLS; display order columns |
 | `20261204000500_ai_quotas_and_caches.sql` | Daily AI limits, insight cache, nutrition preview cache |
 | `20261204000600_weight_sync_rules.sql` | Safer profile weight sync; `delete_daily_log` |
+| `20261223000000_profile_needs_plan_freshness_quota_refund.sql` | Diet, allergies and injuries; plan freshness; refunds for failed AI calls; lower limits for demo accounts |
 
 > **Upgrading a database that already ran the old `supabase/schema.sql`?** That file equals the first migration. Run `npx supabase migration repair --status applied 20261204000000` once, then `npx supabase db push`.
 
 **3.4 Verify the schema** in the dashboard:
 - **Table Editor:** these 9 tables exist, each showing **RLS enabled**: `profiles`, `daily_logs`, `exercises`, `food_entries`, `fitness_plans`, `ai_limits`, `ai_usage`, `insight_cache`, `nutrition_estimates`.
-- **Database > Functions:** `save_daily_log`, `delete_daily_log`, `consume_ai_quota` (plus internal helpers starting with `_`).
+- **Database > Functions:** `save_daily_log`, `delete_daily_log`, `consume_ai_quota`, `refund_ai_quota` (plus internal helpers starting with `_`).
 - **SQL Editor:** `select kind, daily_limit from ai_limits;` returns `insights 10`, `nutrition 40`, `plan 5`.
 
 **3.5 Configure email sign-in** under **Authentication > Sign In / Providers > Email**:
@@ -154,7 +155,13 @@ Leave the URL configuration for Phase 6, once you know the Vercel URL.
 ```bash
 GEMINI_API_KEY='paste-key-here' npm run smoke:gemini
 ```
-Expected result: three tests pass: nutrition (one estimate per item, in order), a 7-day plan (Monday to Sunday), and insights. This uses 3 requests.
+Expected result: four tests pass: nutrition (one estimate per item, in order), a meal sentence, a 7-day plan (Monday to Sunday), and insights. This uses 4 requests.
+
+Then measure how accurate the estimates are (28 requests, a few minutes):
+```bash
+GEMINI_API_KEY='paste-key-here' npm run eval:nutrition
+```
+It writes a report to `evals/nutrition/results/`. Put the numbers in the README before you claim anything about accuracy. See [evals/README.md](../evals/README.md).
 
 - The default model is **`gemini-3.5-flash-lite`**: stable and on the free tier. `gemini-2.5-flash` was shut down on 2026-12-01.
 - To try another model: `GEMINI_MODEL=gemini-3.6-flash GEMINI_API_KEY=... npm run smoke:gemini`.
@@ -177,6 +184,7 @@ Expected result: three tests pass: nutrition (one estimate per item, in order), 
 | `AI_PROVIDER` | `gemini` | Production, Preview | Never `mock` on Production: the server refuses to start |
 | `GEMINI_API_KEY` | your key | Production, Preview | Mark it **Sensitive** |
 | `GEMINI_MODEL` | Not set | Not applicable | Only to override `gemini-3.5-flash-lite` |
+| `NEXT_PUBLIC_DEMO_ENABLED` | `true` | Production, optional | Shows "Try the demo". Do step 8.6 first |
 
 `NEXT_PUBLIC_*` values are built into the browser bundle, so **any change needs a redeploy**. If Preview deployments should not spend your Gemini quota, set `AI_PROVIDER=mock` for **Preview only**.
 
@@ -226,7 +234,7 @@ A `503` with `"config":"error"` means an environment variable is missing or inva
 1. Sign up with the email address of a member of your Supabase organisation (until custom SMTP is set up, see 8.1). Expected result: "Check your email".
 2. Select the link in the email. Expected result: the onboarding page opens. Complete it; the time zone is pre-selected from your browser.
 3. Expected result: the dashboard greets you by display name.
-4. Select **Input Your Progress**, add a weight, an exercise and two foods, select **Estimate nutrition** (real Gemini estimates appear with a confidence level), then **Save Progress**.
+4. Select **Input Your Progress**, add a weight and an exercise. Under **Describe your meal** type "2 eggs, a bowl of rice, a roti" and select **Add to food list**. Expected result: three foods with real Gemini estimates. Then **Save Progress**.
 5. Open **Progress**, select the day and check the macronutrients. Select **Edit this day** (the form is pre-filled), remove one food and save.
 6. Open **Plans** and select **Suggest My Fitness Plan**. Expected result: seven days, Monday to Sunday. Go back and select **Regenerate This Week's Plan**; it must succeed.
 7. Open **Profile**, change the target weight and save.
@@ -254,9 +262,20 @@ update public.ai_limits set daily_limit = 20 where kind = 'nutrition';
 ```
 Limits apply to each user per day and reset at 00:00 UTC. Users can see their own counters but cannot change them.
 
-**8.4 Mark the README live.** Replace `**Live Site:** [COMING SOON]` with your URL and commit.
+**8.4 Mark the README live.** Replace "Live site: not deployed yet" with your URL and commit.
 
 **8.5 Watch the Gemini usage** in AI Studio for the first days. If the free tier's limits are reached, users see "The AI service is busy right now". Their weight and workouts still save.
+
+**8.6 Turn on the demo (recommended for a portfolio).** Visitors can look around without signing up. Each one gets a separate throwaway account with sample data.
+1. Supabase > **Authentication > Sign In / Providers** > turn on **Allow anonymous sign-ins**.
+2. Vercel > set `NEXT_PUBLIC_DEMO_ENABLED=true` for Production and redeploy.
+3. Open the site in a private window and select **Try the demo**. Expected result: a filled dashboard with a "Demo account" bar.
+
+Demo accounts get a quarter of the daily AI limits, and Supabase limits anonymous sign-ins per IP address (**Authentication > Rate Limits**). Each visitor still uses some of your Gemini quota. Supabase does not remove old anonymous accounts by itself; run this in the SQL editor now and then:
+```sql
+delete from auth.users where is_anonymous and created_at < now() - interval '7 days';
+```
+Deleting the account deletes its logs and plans too.
 
 
 ## Phase 9: Updating, rolling back and recovering
@@ -299,7 +318,7 @@ Migrations only add things, so the currently live app keeps working on the newer
 
 - [ ] `npm run verify` passes locally on Node 24; `npm audit --omit=dev` is clean
 - [ ] PR merged to `main` with both CI jobs green
-- [ ] Supabase project created; 7 migrations pushed; 9 tables with RLS enabled
+- [ ] Supabase project created; 8 migrations pushed; 9 tables with RLS enabled
 - [ ] Email provider on, Confirm email on, Secure password change on, minimum password length 8
 - [ ] Gemini key created; `npm run smoke:gemini` passed
 - [ ] Vercel project imported; 4 env vars set (Production + Preview); deployed
@@ -309,12 +328,15 @@ Migrations only add things, so the currently live app keeps working on the newer
 - [ ] Manual walkthrough (7.3) done, including password reset
 - [ ] Custom SMTP configured before inviting non-members
 - [ ] Uptime monitor on `/api/health`
-- [ ] README "Live Site" updated
+- [ ] Demo enabled (8.6) and opened once in a private window
+- [ ] `npm run eval:nutrition` run; result added to the README
+- [ ] README "Live site" updated
 
 ## Related documents
 
 | Document | Purpose |
 |---|---|
-| [README.md](../README.md) | Overview, local setup, configuration, user guide, API reference and testing |
+| [README.md](../README.md) | Overview, status and test results |
+| [SETUP.md](SETUP.md) | Local setup, configuration and tests |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Components, data flow, design decisions and limitations |
 | [.env.local.example](../.env.local.example) | Documented environment variable template |

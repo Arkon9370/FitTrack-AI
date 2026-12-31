@@ -1,6 +1,7 @@
-import type { NutritionAnalysis, WeeklyPlan } from "@/types";
+import type { DescribedFood, NutritionAnalysis, WeeklyPlan } from "@/types";
 import {
   InsightsResponseSchema,
+  MealDescriptionSchema,
   NutritionAnalysisSchema,
   WeeklyPlanSchema,
 } from "@/lib/validations/schemas";
@@ -30,6 +31,14 @@ export function parseNutritionResponse(raw: unknown, expectedCount: number): Nut
     }
   });
   return { foods };
+}
+
+export function parseMealDescription(raw: unknown): DescribedFood[] {
+  const parsed = MealDescriptionSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new AIProviderError("invalid_response", `meal schema: ${parsed.error.issues[0]?.message}`);
+  }
+  return parsed.data.foods.map((f) => ({ ...f, quantity: Math.round(f.quantity * 100) / 100 }));
 }
 
 export function parsePlanResponse(raw: unknown): WeeklyPlan {

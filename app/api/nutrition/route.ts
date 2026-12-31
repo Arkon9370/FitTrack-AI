@@ -2,8 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient, getAuthenticatedUser } from "@/lib/supabase/server";
 import { FoodEntrySchema } from "@/lib/validations/schemas";
-import { nutritionCacheKey, sumNutrition } from "@/lib/calculations/nutrition";
-import { resolveFoodNutrition } from "@/lib/server/nutrition";
+import { sumNutrition } from "@/lib/calculations/nutrition";
+import { cacheEstimates, resolveFoodNutrition } from "@/lib/server/nutrition";
 
 export const maxDuration = 60;
 
@@ -39,30 +39,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: resolution.message }, { status: resolution.status });
   }
 
-  const fresh = resolution.foods.filter((f) => f.source === "ai");
-  if (fresh.length > 0) {
-    const keys = await Promise.all(fresh.map(nutritionCacheKey));
-    const rows = new Map(
-      fresh.map((f, i) => [
-        keys[i],
-        {
-          user_id: user.id,
-          description_key: keys[i],
-          estimated_calories: f.estimatedCalories,
-          protein_g: f.proteinG,
-          carbohydrates_g: f.carbohydratesG,
-          fat_g: f.fatG,
-          confidence: f.confidence,
-          created_at: new Date().toISOString(),
-        },
-      ])
-    );
-    const { error } = await supabase
-      .from("nutrition_estimates")
-      .upsert([...rows.values()], { onConflict: "user_id,description_key" });
-    // Non-fatal: the preview is still correct, the save will just re-estimate.
-    if (error) console.error("[nutrition] preview cache write failed", error);
-  }
+  await cacheEstimates(supabase, user.id, resolution.foods.filter((f) => f.source === "ai"));
 
   const foods = resolution.foods.map((f) => ({
     foodName: f.foodName,
@@ -74,5 +51,5 @@ export async function POST(request: Request) {
     fatG: f.fatG,
     confidence: f.confidence,
   }));
-  return NextResponse.json({ foods, totals: sumNutrition(foods) });
+  return NextResponse.json({ foods, totals: sumNutrition(foods), rejected: resolution.rejected });
 }

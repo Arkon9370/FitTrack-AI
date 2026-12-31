@@ -39,7 +39,7 @@ export default async function ProgressPage() {
 
       <div className={styles.chartsGrid}>
         <CalorieChart dailyLogs={ascending} today={today} />
-        <WeightChart dailyLogs={ascending} targetWeightKg={profile.targetWeightKg} />
+        <WeightChart dailyLogs={ascending} targetWeightKg={profile.targetWeightKg} today={today} />
       </div>
 
       <Card className={styles.historyCard}>

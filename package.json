@@ -12,6 +12,7 @@
     "test:db": "vitest run -c vitest.db.config.mts",
     "test:e2e": "playwright test",
     "verify": "npm run typecheck && npm run lint && npm run test && npm run test:db && npm run build",
+    "eval:nutrition": "vitest run -c vitest.eval.config.mts",
     "smoke:gemini": "vitest run -c vitest.smoke.config.mts",
     "smoke:deploy": "node scripts/smoke-deploy.mjs"
   },

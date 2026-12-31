@@ -9,7 +9,7 @@ export default async function ProfilePage() {
   return (
     <div className={`container ${styles.wrap}`}>
       <h1 className={styles.title}>Profile &amp; settings</h1>
-      <p className={styles.subtitle}>Signed in as {user.email}</p>
+      <p className={styles.subtitle}>{user.is_anonymous ? "Demo account" : `Signed in as ${user.email}`}</p>
 
       <Card className={styles.card}>
         <h2 className={styles.cardTitle}>Your fitness profile</h2>

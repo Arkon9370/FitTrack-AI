@@ -13,7 +13,7 @@ import {
   ReferenceLine,
 } from "recharts";
 import type { DailyLog } from "@/types";
-import { formatISODate } from "@/lib/dates";
+import { weightChartData } from "@/lib/chartData";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/Loading";
 import styles from "./Charts.module.css";
@@ -21,20 +21,14 @@ import styles from "./Charts.module.css";
 export function WeightChart({
   dailyLogs,
   targetWeightKg,
+  today,
 }: {
   dailyLogs: DailyLog[];
   targetWeightKg: number;
+  /** The user's calendar date; the chart runs up to it. */
+  today: string;
 }) {
-  const data = useMemo(
-    () =>
-      dailyLogs
-        .filter((l) => l.weightKg !== null)
-        .map((l) => ({
-          date: formatISODate(l.logDate),
-          Weight: l.weightKg,
-        })),
-    [dailyLogs]
-  );
+  const data = useMemo(() => weightChartData(dailyLogs, today), [dailyLogs, today]);
 
   return (
     <Card className={styles.chartCard}>
@@ -69,7 +63,7 @@ export function WeightChart({
               strokeDasharray="5 4"
               label={{ value: "Target", position: "insideTopLeft", fontSize: 11, fill: "var(--color-gold)" }}
             />
-            <Line type="monotone" dataKey="Weight" stroke="var(--color-primary)" strokeWidth={2.5} dot={{ r: 3 }} />
+            <Line type="monotone" dataKey="Weight" stroke="var(--color-primary)" strokeWidth={2.5} dot={{ r: 3 }} connectNulls />
           </LineChart>
         </ResponsiveContainer>
       ) : (

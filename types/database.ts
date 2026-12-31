@@ -28,6 +28,9 @@ export interface Database {
           fitness_goal: string;
           timezone: string;
           display_name: string | null;
+          dietary_preference: string;
+          allergies: string | null;
+          injuries: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -43,6 +46,9 @@ export interface Database {
           fitness_goal: string;
           timezone?: string;
           display_name?: string | null;
+          dietary_preference?: string;
+          allergies?: string | null;
+          injuries?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -156,6 +162,7 @@ export interface Database {
           goal: string;
           calorie_target: number;
           plan_json: Json;
+          profile_key: string | null;
           created_at: string;
         };
         Insert: {
@@ -166,6 +173,7 @@ export interface Database {
           goal: string;
           calorie_target: number;
           plan_json: Json;
+          profile_key?: string | null;
           created_at?: string;
         };
         Update: Partial<Database["public"]["Tables"]["fitness_plans"]["Insert"]>;
@@ -178,7 +186,7 @@ export interface Database {
         Relationships: [];
       };
       ai_usage: {
-        Row: { user_id: string; usage_date: string; kind: string; count: number };
+        Row: { user_id: string; usage_date: string; kind: string; count: number; refunded: number };
         Insert: { user_id: string; usage_date: string; kind: string; count?: number };
         Update: Partial<Database["public"]["Tables"]["ai_usage"]["Insert"]>;
         Relationships: [];
@@ -233,6 +241,10 @@ export interface Database {
       consume_ai_quota: {
         Args: { p_kind: string };
         Returns: { allowed: boolean; used: number; daily_limit: number }[];
+      };
+      refund_ai_quota: {
+        Args: { p_kind: string };
+        Returns: boolean;
       };
     };
     Enums: Record<string, never>;

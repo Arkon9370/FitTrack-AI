@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This document records the plan used to complete FitTrack AI on the `complete-v1` branch in December 2026: the starting baseline, the verification of each reported defect, and the work items by phase. It is kept as a historical record and is not updated with later changes. For the current state of the project, see the [README](../README.md#project-status).
+This document records the plan used to complete FitTrack AI on the `complete-v1` branch in December 2026: the starting baseline, the verification of each reported defect, and the work items by phase. It is kept as a historical record and is not updated with later changes. For the current state of the project, see the [README](../README.md#status).
 
 ## Table of contents
 

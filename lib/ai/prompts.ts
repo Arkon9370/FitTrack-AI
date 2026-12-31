@@ -1,3 +1,4 @@
+import { FOOD_UNITS } from "@/lib/calculations/foodLimits";
 import type { FitnessPlanPromptInput, InsightsPromptInput, NutritionInputItem } from "./provider";
 
 const SAFETY_RULES = `
@@ -61,6 +62,36 @@ Return ONLY the structured JSON described by the response schema — no
 markdown, no commentary, no code fences.`;
 }
 
+export function buildMealDescriptionPrompt(text: string): string {
+  return `You are a nutrition estimation assistant inside a fitness app.
+
+${UNTRUSTED_NOTE}
+
+What the user says they ate:
+${userDataBlock({ description: text })}
+
+Task: split the description into separate foods and drinks. For EACH one give
+the quantity and unit, and estimate its calories, protein, carbohydrates and
+fat for that whole quantity.
+
+Output rules:
+- One entry in "foods" per food, in the order mentioned, with "index" counting
+  up from 1. Return an empty "foods" list if no food or drink is mentioned.
+- Only include what the user mentions. Never add side dishes, oil or drinks.
+  Keep a dish with its own name as one entry ("chicken biryani", "masala dosa").
+- "name" is the food without its quantity, keeping details that change the
+  calories ("roti with ghee", "skimmed milk").
+- "unit" is one of: ${FOOD_UNITS.join(", ")}. Convert other units: kg and ml to
+  gram(s), glass or mug to cup, plate or katori to serving or bowl.
+- If no amount is given, use one normal serving and set "confidence" to "low".
+- Round calories to whole numbers and macros to one decimal place.
+- "confidence" is "low", "medium" or "high" per entry. Use "low" when the
+  amount or the food is ambiguous.
+${SAFETY_RULES}
+Return ONLY the structured JSON described by the response schema — no
+markdown, no commentary, no code fences.`;
+}
+
 export function buildFitnessPlanPrompt(input: FitnessPlanPromptInput): string {
   const {
     age,
@@ -71,6 +102,10 @@ export function buildFitnessPlanPrompt(input: FitnessPlanPromptInput): string {
     activityLevel,
     fitnessGoal,
     calorieTarget,
+    underweight,
+    dietaryPreference,
+    allergies,
+    injuries,
     recentWeights,
     recentWorkouts,
     recentFoods,
@@ -87,13 +122,15 @@ USER PROFILE
 - Target weight: ${targetWeightKg} kg
 - Activity level: ${activityLevel}
 - Goal: ${fitnessGoal}
+- Diet: ${dietaryPreference}
 - Daily calorie target (already computed deterministically — treat as fixed,
   do not change it): ${calorieTarget} kcal
 
 ${UNTRUSTED_NOTE}
 
-Recent history (most recent first; any list may be empty):
-${userDataBlock({ recentWeights, recentWorkouts, recentFoods })}
+Allergies, injuries or conditions (null = none given), and recent history
+(most recent first; any list may be empty):
+${userDataBlock({ allergies, injuries, recentWeights, recentWorkouts, recentFoods })}
 
 TASK
 Generate a plan with exactly 7 entries in "days", in this order: Monday,
@@ -105,11 +142,20 @@ that weekday's English name only.
   durationMinutes, intensity — use null for fields that don't apply), and
   suggested meals (breakfast/lunch/dinner/snacks as short text items, not
   exact recipes). Use an empty exercise list for a rest day.
+- Every meal must fit the diet above. Never suggest a food that contains, or
+  is usually made with, anything listed under allergies.
+- Choose exercises that do not load an injured area, and leave out anything
+  that a listed injury or condition makes risky. If one is listed, say in
+  "whyThisPlan" that a doctor or physiotherapist should confirm the plan.
 - Use "dailyCalorieTarget" equal to the fixed target given above.
 - Vary workout focus across the week and include at least one rest or
   active-recovery day.
 - If recent history shows very little activity, ease in gradually rather
-  than prescribing an aggressive jump in volume.${age < 18 ? "\n- The user is under 18: keep training age-appropriate and do not suggest dieting." : ""}
+  than prescribing an aggressive jump in volume.${age < 18 ? "\n- The user is under 18: keep training age-appropriate and do not suggest dieting." : ""}${
+    underweight
+      ? "\n- The user is underweight. Never suggest eating less, skipping meals or losing\n  weight. Suggest nourishing meals and light training, and recommend seeing a\n  doctor or dietitian in the summary."
+      : ""
+  }
 ${SAFETY_RULES}
 Return ONLY the structured JSON described by the response schema — no
 markdown, no commentary, no code fences.`;
@@ -123,7 +169,8 @@ list of factual, encouraging observations.
 GOAL: ${goal}
 WORKOUTS LOGGED IN PERIOD: ${workoutCount}
 
-DAILY LOGS (chronological; numbers computed by the app)
+DAILY LOGS (chronological; numbers computed by the app; consumed=0 means no
+food was logged that day, not that the user ate nothing)
 ${dailyLogs
   .map(
     (d) =>

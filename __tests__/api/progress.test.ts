@@ -173,6 +173,51 @@ describe("POST /api/progress — re-saving a day (regressions)", () => {
   });
 });
 
+describe("one unbelievable food does not block the rest (regression)", () => {
+  // 40 pieces of [150 kcal] oats = 6,000 kcal: allowed as a quantity, refused as an entry.
+  const HUGE = { foodName: "Oat bar", quantity: 40, unit: "piece(s)" };
+
+  it("saves the others and names the one left out", async () => {
+    const r = await post({ logDate: D, weightKg: 61, foods: [RICE, HUGE, EGGS] });
+    expect(r.status).toBe(200);
+    expect(r.body.foodSaved).toBe(true);
+    expect(r.body.canRetry).toBe(false);
+    expect(r.body.rejectedFoods).toEqual([expect.objectContaining({ index: 1, foodName: "Oat bar" })]);
+    expect(r.body.nutritionWarning).toContain("40 piece(s) of Oat bar comes to about 6,000 kcal");
+    expect(r.body.nutritionWarning).not.toMatch(/\btry\b/i);
+    expect((await getDay()).foods.map((f: { foodName: string }) => f.foodName)).toEqual(["Rice", "Egg"]);
+  });
+
+  it("keeps the stored food when nothing in the new list is believable", async () => {
+    await post({ logDate: D, foods: [RICE] });
+    const r = await post({ logDate: D, weightKg: 61, foods: [HUGE] });
+    expect(r.body.foodSaved).toBe(false);
+    expect(r.body.canRetry).toBe(false);
+    expect((await getDay()).foods).toHaveLength(1);
+    expect(r.body.dailyLog.weightKg).toBe(61);
+  });
+
+  it("refuses a day above 20,000 kcal in total", async () => {
+    const foods = Array.from({ length: 6 }, (_, i) => ({ foodName: `Dal ${i}`, quantity: 15, unit: "bowl" }));
+    const r = await post({ logDate: D, foods });
+    expect(r.body.foodSaved).toBe(false);
+    expect(r.body.nutritionWarning).toContain("20,700 kcal, which is too much for one day");
+  });
+
+  it("an AI failure can still be retried", async () => {
+    useMockAI("fail");
+    const r = await post({ logDate: D, foods: [RICE] });
+    expect(r.body).toMatchObject({ foodSaved: false, canRetry: true, rejectedFoods: [] });
+    expect(r.body.nutritionWarning).toMatch(/Please try again shortly\. Your weight and workout were saved/);
+  });
+
+  it("400 for 200 hours of exercise in a day", async () => {
+    const r = await post({ logDate: D, exercises: Array(20).fill({ exerciseName: "Run", durationMinutes: 600, intensity: "vigorous" }) });
+    expect(r.status).toBe(400);
+    expect(r.body.error).toContain("200 hours");
+  });
+});
+
 describe("robustness (review findings)", () => {
   it("a database error in the quota check still saves weight and exercises", async () => {
     await post({ logDate: D, weightKg: 61.5, exercises: [RUN], foods: [RICE] });

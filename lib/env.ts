@@ -43,6 +43,11 @@ export function readPublicEnv(): PublicEnv {
   return parsed.data;
 }
 
+/** "Try the demo" (anonymous sign-in). Also needs anonymous sign-ins enabled in Supabase. */
+export function isDemoEnabled(): boolean {
+  return process.env.NEXT_PUBLIC_DEMO_ENABLED === "true";
+}
+
 const ServerEnvSchema = z
   .object({
     AI_PROVIDER: z.enum(["gemini", "mock"]).default("gemini"),

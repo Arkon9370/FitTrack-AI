@@ -48,6 +48,7 @@ Open `http://localhost:3000`. Local Auth is configured for that origin, and Mail
 | `NEXT_PUBLIC_SUPABASE_URL` | Build and runtime | Supabase API URL. Use the hosted HTTPS URL or `http://127.0.0.1:54321` with the local override. |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Build and runtime | Browser-safe publishable key. |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Build and runtime | Legacy browser-safe key used when the publishable key is empty. |
+| `NEXT_PUBLIC_DEMO_ENABLED` | Build and runtime | `true` shows "Try the demo". Needs anonymous sign-ins enabled in Supabase. |
 | `AI_PROVIDER` | Runtime | `gemini` by default. Set `mock` for deterministic local responses. |
 | `GEMINI_API_KEY` | Runtime | Required for `gemini`. Keep it in the ignored environment file or inject it through your deployment environment. |
 | `GEMINI_MODEL` | Runtime | Optional model override. The app defaults to `gemini-3.5-flash-lite`. |

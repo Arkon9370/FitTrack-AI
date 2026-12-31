@@ -1,4 +1,4 @@
-import type { NutritionAnalysis, WeeklyPlan } from "@/types";
+import type { DescribedFood, NutritionAnalysis, WeeklyPlan } from "@/types";
 
 /** One food the user typed, in input order. Free text — untrusted. */
 export interface NutritionInputItem {
@@ -15,12 +15,15 @@ export interface NutritionInputItem {
  * Contract: implementations return validated data (see lib/ai/parse.ts).
  * - analyzeNutrition returns exactly one item per input, in input order.
  *   It never returns totals; callers sum per-item values in code.
+ * - describeMeal splits free text into foods with a quantity, unit and
+ *   estimate each. An empty list means no food was recognised.
  * - generateFitnessPlan returns exactly 7 days, Monday→Sunday. Callers
  *   overwrite dailyCalorieTarget with the deterministic value.
  */
 export interface AIProvider {
   readonly name: string;
   analyzeNutrition(items: NutritionInputItem[]): Promise<NutritionAnalysis>;
+  describeMeal(text: string): Promise<DescribedFood[]>;
   generateFitnessPlan(input: FitnessPlanPromptInput): Promise<WeeklyPlan>;
   generateInsights(input: InsightsPromptInput): Promise<string[]>;
 }
@@ -34,6 +37,11 @@ export interface FitnessPlanPromptInput {
   activityLevel: string;
   fitnessGoal: string;
   calorieTarget: number;
+  /** Adult with a BMI below 18.5: the plan must not suggest eating less. */
+  underweight: boolean;
+  dietaryPreference: string;
+  allergies: string | null;
+  injuries: string | null;
   recentWeights: { date: string; weightKg: number }[];
   recentWorkouts: { date: string; exerciseName: string; intensity: string }[];
   recentFoods: { date: string; foodName: string; calories: number }[];

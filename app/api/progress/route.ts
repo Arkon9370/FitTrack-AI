@@ -5,7 +5,7 @@ import { ProgressInputSchema } from "@/lib/validations/schemas";
 import { mapDailyLog } from "@/lib/mappers";
 import { addDays, isFutureDate, isISODate, todayInTimeZone } from "@/lib/dates";
 import { exerciseCalories } from "@/lib/calculations/nutrition";
-import { resolveFoodNutrition } from "@/lib/server/nutrition";
+import { resolveFoodNutrition, type RejectedFood } from "@/lib/server/nutrition";
 import { loadDay } from "@/lib/server/day";
 import type { Json } from "@/types/database";
 
@@ -27,6 +27,9 @@ const serverError = (what: string, err: unknown) => {
  *   4. If food was sent, resolve nutrition BEFORE touching stored rows:
  *      unchanged lines reuse stored values, previewed lines reuse the server
  *      preview cache, only new/changed lines go to the AI (quota-checked).
+ *      A line with an unbelievable estimate is left out and named in the
+ *      response; the other lines are saved. If every line is like that, the
+ *      stored food is kept.
  *      The AI's count and order are verified; totals are never taken from it.
  *   5. One RPC (save_daily_log, security invoker → RLS applies) writes the
  *      day atomically. If food could not be estimated, food is left exactly
@@ -79,6 +82,8 @@ export async function POST(request: Request) {
   let foodRows: Json[] | null = null;
   let nutritionWarning: string | null = null;
   let foodStatus = 200;
+  let rejectedFoods: RejectedFood[] = [];
+  let canRetry = false;
   if (input.foods) {
     let resolution;
     try {
@@ -99,7 +104,13 @@ export async function POST(request: Request) {
     } catch (err) {
       return serverError("nutrition", err);
     }
-    if (resolution.ok) {
+    if (resolution.ok) rejectedFoods = resolution.rejected;
+    if (resolution.ok && resolution.foods.length === 0 && rejectedFoods.length > 0) {
+      nutritionWarning = `${rejectedFoods.map((r) => r.message).join(" ")} Your food list was not changed.`;
+    } else if (resolution.ok) {
+      if (rejectedFoods.length > 0) {
+        nutritionWarning = `${rejectedFoods.map((r) => r.message).join(" ")} Everything else was saved.`;
+      }
       foodRows = resolution.foods.map((f) => ({
         food_name: f.foodName,
         quantity: f.quantity,
@@ -112,7 +123,8 @@ export async function POST(request: Request) {
       }));
     } else {
       foodStatus = resolution.status === 429 && resolution.reason === "quota_exceeded" ? 429 : 200;
-      nutritionWarning = `${resolution.message} Your weight and workout were saved; your food list was not changed — try saving again.`;
+      canRetry = resolution.reason === "ai_error";
+      nutritionWarning = `${resolution.message} Your weight and workout were saved; your food list was not changed.`;
     }
   }
 
@@ -137,6 +149,8 @@ export async function POST(request: Request) {
     {
       ...day,
       foodSaved,
+      rejectedFoods,
+      canRetry,
       nutritionWarning,
       ...(foodStatus === 429 ? { error: nutritionWarning } : {}),
     },

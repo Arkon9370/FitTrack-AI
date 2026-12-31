@@ -5,8 +5,12 @@ vi.mock("@/lib/supabase/server", async () => (await import("../../tests/support/
 import { GET as PLANS, POST as GENERATE } from "@/app/api/fitness-plan/route";
 import { GET as INSIGHTS } from "@/app/api/insights/route";
 import { POST as PREVIEW } from "@/app/api/nutrition/route";
+import { POST as DESCRIBE } from "@/app/api/nutrition/describe/route";
 import { POST as SAVE } from "@/app/api/progress/route";
 import { calorieTargetForProfile, CALORIE_TARGET_MAX } from "@/lib/calculations/calories";
+import { MockProvider } from "@/lib/ai/mock";
+import { setAIProviderForTests } from "@/lib/ai";
+import { EMPTY_MEAL_TEXT } from "@/lib/dietaryNeeds";
 import { addDays, getWeekBounds, todayInTimeZone } from "@/lib/dates";
 import type { TestDb } from "../../tests/db/harness";
 import { createUserWithProfile, jsonRequest, mockAI, openRouteDb, resetMockCalls, signInAs, useMockAI } from "../../tests/support/routeHarness";
@@ -21,6 +25,11 @@ const call = async (res: Promise<Response> | Response) => {
 const generate = (force = false) => call(GENERATE(jsonRequest("/api/fitness-plan", "POST", { force })));
 const insights = () => call(INSIGHTS());
 const preview = (foods: unknown) => call(PREVIEW(jsonRequest("/api/nutrition", "POST", { foods })));
+
+const describeMeal = (text: unknown) => call(DESCRIBE(jsonRequest("/api/nutrition/describe", "POST", { text })));
+const used = async (kind: string) =>
+  Number((await db.admin<{ count: number }>("select count from public.ai_usage where user_id = $1 and kind = $2", [user, kind])).rows[0]?.count ?? 0);
+const setProfile = (sql: string, params: unknown[] = []) => db.admin(`update public.profiles set ${sql} where user_id = $1`, [user, ...params]);
 
 beforeAll(async () => {
   db = await openRouteDb();
@@ -195,5 +204,141 @@ describe("POST /api/nutrition (preview)", () => {
     const failed = await preview([{ foodName: "Dal", quantity: 1, unit: "bowl" }]);
     expect(failed.status).toBe(502);
     expect(failed.body.error).toMatch(/unavailable right now/);
+  });
+});
+
+describe("failed AI calls do not use up the daily limit (regression: 4 failures locked plans for a day)", () => {
+  it("plans: any number of failures up to the limit, then a success still works", async () => {
+    useMockAI("fail");
+    for (let i = 0; i < 4; i++) expect((await generate()).status).toBe(502);
+    expect(await used("plan")).toBe(0);
+    useMockAI("ok");
+    expect((await generate()).status).toBe(200);
+    expect(await used("plan")).toBe(1);
+  });
+
+  it("refunds stop at one day's limit, so an outage cannot be retried forever", async () => {
+    await db.admin("update public.ai_limits set daily_limit = 2 where kind = 'plan'");
+    useMockAI("fail");
+    const statuses = [];
+    for (let i = 0; i < 5; i++) statuses.push((await generate()).status);
+    expect(statuses).toEqual([502, 502, 502, 502, 429]);
+  });
+
+  it("nutrition preview, meal description and insights are refunded too", async () => {
+    useMockAI("fail");
+    expect((await preview([{ foodName: "Dal", quantity: 1, unit: "bowl" }])).status).toBe(502);
+    expect((await describeMeal("2 eggs")).status).toBe(502);
+    expect(await used("nutrition")).toBe(0);
+    const today = todayInTimeZone("Asia/Kolkata");
+    for (let i = 0; i < 3; i++) await SAVE(jsonRequest("/api/progress", "POST", { logDate: addDays(today, -i), weightKg: 62 }));
+    expect((await insights()).status).toBe(502);
+    expect(await used("insights")).toBe(0);
+  });
+});
+
+describe("a plan follows the profile it was made for", () => {
+  it("is replaced without force after the goal changes (regression: the old plan came back)", async () => {
+    const first = await generate();
+    await setProfile("fitness_goal = 'gain_weight', target_weight_kg = 66");
+    const second = await generate();
+    expect(second.body.cached).toBe(false);
+    expect(second.body.plan.id).toBe(first.body.plan.id);
+    expect(second.body.plan.goal).toBe("Gain Weight");
+    expect(second.body.plan.calorieTarget).toBeGreaterThan(first.body.plan.calorieTarget);
+    expect((await generate()).body.cached).toBe(true);
+  });
+
+  it.each(["dietary_preference = 'vegan'", "allergies = 'milk'", "injuries = 'sore knee'", "activity_level = 'very_active'"])(
+    "is replaced after %s",
+    async (change) => {
+      await generate();
+      await setProfile(change);
+      expect((await generate()).body.cached).toBe(false);
+    }
+  );
+
+  it("is kept for a small weight change or a new display name", async () => {
+    await generate();
+    await setProfile("current_weight_kg = 61.4, display_name = 'Mira'");
+    expect((await generate()).body.cached).toBe(true);
+  });
+
+  it("plans saved before this check existed are compared by goal and calories", async () => {
+    await generate();
+    await db.admin("update public.fitness_plans set profile_key = null where user_id = $1", [user]);
+    expect((await generate()).body.cached).toBe(true);
+    await setProfile("fitness_goal = 'improve_fitness'");
+    expect((await generate()).body.cached).toBe(false);
+  });
+});
+
+describe("plans respect diet, allergies and low weight", () => {
+  it("removes meals the model should not have suggested", async () => {
+    await setProfile("dietary_preference = 'vegetarian', allergies = 'oats'");
+    const { body } = await generate();
+    for (const d of body.plan.planJson.days) {
+      expect(d.meals.dinner).toEqual([EMPTY_MEAL_TEXT]); // mock: "Grilled chicken or paneer…"
+      expect(d.meals.breakfast).toEqual([EMPTY_MEAL_TEXT]); // mock: "Oats with fruit"
+      expect(d.meals.lunch).toEqual(["Dal, rice and salad"]);
+    }
+  });
+
+  it("tells the model about them, and that the user is underweight", async () => {
+    const provider = new MockProvider(() => "ok");
+    const spy = vi.spyOn(provider, "generateFitnessPlan");
+    setAIProviderForTests(provider);
+    await setProfile("current_weight_kg = 40, target_weight_kg = 38, dietary_preference = 'vegan', allergies = 'milk', injuries = 'sore knee'");
+    const { body } = await generate();
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ underweight: true, dietaryPreference: "Vegan", allergies: "milk", injuries: "sore knee" }));
+    // Maintenance, not a deficit.
+    const { target, tdee } = calorieTargetForProfile({ age: 30, gender: "female", heightCm: 165, activityLevel: "moderately_active", fitnessGoal: "lose_weight" }, 40);
+    expect(target).toBe(tdee);
+    expect(body.plan.calorieTarget).toBe(tdee);
+  });
+});
+
+describe("POST /api/nutrition/describe", () => {
+  it("401 without a session, 400 for empty or very long text", async () => {
+    expect((await describeMeal("  ")).status).toBe(400);
+    expect((await describeMeal("x".repeat(501))).status).toBe(400);
+    expect((await describeMeal(42)).status).toBe(400);
+    signInAs(null);
+    expect((await describeMeal("2 eggs")).status).toBe(401);
+  });
+
+  it("turns the landing-page example into food lines, and saving them needs no second AI call", async () => {
+    const r = await describeMeal("2 eggs, a bowl of rice, a roti");
+    expect(r.status).toBe(200);
+    expect(r.body.foods).toMatchObject([
+      { foodName: "eggs", quantity: 2, unit: "piece(s)", estimatedCalories: 156 },
+      { foodName: "rice", quantity: 1, unit: "bowl", estimatedCalories: 205 },
+      { foodName: "roti", quantity: 1, unit: "piece(s)", estimatedCalories: 120 },
+    ]);
+    expect(r.body.totals.calories).toBe(481);
+    const foods = r.body.foods.map((f: { foodName: string; quantity: number; unit: string }) => ({ foodName: f.foodName, quantity: f.quantity, unit: f.unit }));
+    const saved = await call(SAVE(jsonRequest("/api/progress", "POST", { logDate: todayInTimeZone("Asia/Kolkata"), foods })));
+    expect(saved.body.totals.calories).toBe(481);
+    expect(mockAI.calls.analyzeNutrition).toBe(0);
+    expect(await used("nutrition")).toBe(1);
+  });
+
+  it("422 with an example when there is no food in the text", async () => {
+    const r = await describeMeal("I went for a walk");
+    expect(r.status).toBe(422);
+    expect(r.body.error).toMatch(/No food found/);
+  });
+
+  it("keeps believable foods and names the others", async () => {
+    const r = await describeMeal("2 eggs, 90 bowls of rice");
+    expect(r.body.foods).toHaveLength(1);
+    expect(r.body.rejected[0].message).toContain("90 bowl of rice");
+    expect((await describeMeal("90 bowls of rice")).status).toBe(422);
+  });
+
+  it("429 when the nutrition limit is used up", async () => {
+    await db.admin("update public.ai_limits set daily_limit = 1 where kind = 'nutrition'");
+    await describeMeal("2 eggs");
+    expect((await describeMeal("1 banana")).status).toBe(429);
   });
 });

@@ -1,5 +1,6 @@
 import { ArrowRight, LineChart, UtensilsCrossed, Dumbbell, Sparkles } from "lucide-react";
 import { LinkButton } from "@/components/ui/Button";
+import { TryDemoButton } from "@/components/demo/TryDemoButton";
 import { Card } from "@/components/ui/Card";
 import styles from "./page.module.css";
 
@@ -8,25 +9,25 @@ const FEATURES = [
     icon: Dumbbell,
     title: "Log workouts your way",
     description:
-      "Track sets, reps, duration, and intensity. Deterministic MET-based math turns effort into calories burned.",
+      "Enter sets and reps or minutes, and how hard it felt. Calories burned come from standard MET values, not from the AI.",
   },
   {
     icon: UtensilsCrossed,
     title: "Describe meals in plain language",
     description:
-      '"2 eggs, a bowl of rice, a roti" — Gemini estimates calories and macros, with an honest confidence score.',
+      'Type "2 eggs, a bowl of rice, a roti" and get an editable food list with calories, macros and a confidence level.',
   },
   {
     icon: LineChart,
     title: "See the trend, not just the day",
     description:
-      "Calories and weight charted over 7/14/30 days, so a single bad day never hides real progress.",
+      "Calories over 7, 14 or 30 days and your weight against your target. Days you skipped show as gaps.",
   },
   {
     icon: Sparkles,
     title: "A weekly plan built around you",
     description:
-      "Your goal, recent activity, and calorie target feed a personalized workout + meal plan — saved, not regenerated on a whim.",
+      "Workouts and meals for seven days, based on your goal, what you logged recently, your diet, allergies and injuries.",
   },
 ];
 
@@ -41,16 +42,15 @@ export default function LandingPage() {
           <path d="M-50 200 Q 260 150 520 200 T 1050 180 T 1250 200" fill="none" />
         </svg>
         <div className={`container ${styles.heroInner}`}>
-          <span className={styles.eyebrow}>Fitness &amp; nutrition, tracked honestly</span>
+          <span className={styles.eyebrow}>Food, workouts and a weekly plan</span>
           <h1 className={styles.headline}>
             Know what you did today.
             <br />
             Know what to do this week.
           </h1>
           <p className={styles.subhead}>
-            FitTrack AI logs your workouts and meals, does the calorie math deterministically, and
-            asks Gemini only for the parts that actually need judgment — food estimation and a
-            personalized weekly plan.
+            Log meals in your own words and workouts in a few taps. FitTrack AI estimates the
+            calories, keeps the totals, and writes a plan for your week.
           </p>
           <div className={styles.heroActions}>
             <LinkButton href="/signup" size="lg" variant="accent">
@@ -59,16 +59,17 @@ export default function LandingPage() {
             <LinkButton href="/login" size="lg" variant="ghost">
               I already have an account
             </LinkButton>
+            <TryDemoButton />
           </div>
         </div>
       </section>
 
       <section className={`container ${styles.features}`}>
-        <h2 className={styles.sectionTitle}>One pipeline, two kinds of intelligence</h2>
+        <h2 className={styles.sectionTitle}>What the AI does, and what it does not</h2>
         <p className={styles.sectionSubtitle}>
-          Application code owns BMI, BMR, TDEE, and MET-based exercise calories. The AI only
-          handles what genuinely needs interpretation: reading a food description, and writing a
-          plan that fits your history.
+          Gemini estimates food and writes the weekly plan. Your BMI, calorie target, calories
+          burned and daily totals are calculated with published formulas, so they never change
+          from one answer to the next.
         </p>
         <div className={styles.grid}>
           {FEATURES.map((f) => (
@@ -85,9 +86,8 @@ export default function LandingPage() {
         <Card className={styles.ctaCard}>
           <h2 className={styles.ctaTitle}>Your data stays yours</h2>
           <p className={styles.ctaText}>
-            Every table is protected by PostgreSQL row-level security, keyed to your authenticated
-            session — not a field a client can spoof. Free to run on Supabase and Vercel&apos;s
-            free tiers.
+            The database itself only lets you read and change your own rows. To estimate food and write plans, the food you type and your profile details
+            (never your name or email) are sent to Google&apos;s Gemini API.
           </p>
           <LinkButton href="/signup" size="lg" variant="primary">
             Create your free account

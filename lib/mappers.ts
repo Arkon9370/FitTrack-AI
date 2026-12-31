@@ -28,6 +28,9 @@ export function mapProfile(row: ProfileRow): Profile {
     fitnessGoal: row.fitness_goal as Profile["fitnessGoal"],
     timezone: resolveTimeZone(row.timezone),
     displayName: row.display_name ?? null,
+    dietaryPreference: row.dietary_preference as Profile["dietaryPreference"],
+    allergies: row.allergies ?? null,
+    injuries: row.injuries ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -85,6 +88,7 @@ export function mapFitnessPlan(row: FitnessPlanRow): FitnessPlan {
     goal: row.goal,
     calorieTarget: row.calorie_target,
     planJson: row.plan_json as unknown as WeeklyPlan,
+    profileKey: row.profile_key ?? null,
     createdAt: row.created_at,
   };
 }

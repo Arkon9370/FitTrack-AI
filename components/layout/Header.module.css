@@ -102,3 +102,11 @@
     gap: var(--space-3);
   }
 }
+
+.demoBanner {
+  background: var(--color-gold-tint);
+  color: var(--color-gold-dark);
+  text-align: center;
+  font-size: 0.85rem;
+  padding: var(--space-2) var(--space-4);
+}

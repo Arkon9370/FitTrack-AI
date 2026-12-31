@@ -12,7 +12,7 @@ import {
   Legend,
 } from "recharts";
 import type { DailyLog } from "@/types";
-import { formatISODate, rangeStart } from "@/lib/dates";
+import { calorieChartData } from "@/lib/chartData";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/Loading";
 import styles from "./Charts.module.css";
@@ -22,23 +22,14 @@ const RANGE_OPTIONS = [7, 14, 30] as const;
 /**
  * `today` is the user's calendar date computed on the server from their
  * profile time zone, so the window never depends on the browser's clock or
- * offset. `dailyLogs` must be sorted ascending by date.
+ * offset. Every day in the range has its place on the axis; days without a log
+ * are gaps in the lines.
  */
 export function CalorieChart({ dailyLogs, today }: { dailyLogs: DailyLog[]; today: string }) {
   const [range, setRange] = useState<(typeof RANGE_OPTIONS)[number]>(14);
 
-  const data = useMemo(() => {
-    const start = rangeStart(today, range);
-    return dailyLogs
-      .filter((l) => l.logDate >= start && l.logDate <= today)
-      .map((l) => ({
-        date: formatISODate(l.logDate),
-        Consumed: l.caloriesConsumed,
-        Burned: l.caloriesBurned,
-      }));
-  }, [dailyLogs, range, today]);
-
-  const hasData = data.some((d) => d.Consumed > 0 || d.Burned > 0);
+  const data = useMemo(() => calorieChartData(dailyLogs, today, range), [dailyLogs, range, today]);
+  const hasData = data.some((d) => d.Consumed || d.Burned);
 
   return (
     <Card className={styles.chartCard}>
@@ -73,8 +64,8 @@ export function CalorieChart({ dailyLogs, today }: { dailyLogs: DailyLog[]; toda
               }}
             />
             <Legend wrapperStyle={{ fontSize: 13 }} />
-            <Line type="monotone" dataKey="Consumed" stroke="var(--color-gold)" strokeWidth={2.5} dot={false} />
-            <Line type="monotone" dataKey="Burned" stroke="var(--color-accent)" strokeWidth={2.5} dot={false} />
+            <Line type="monotone" dataKey="Consumed" stroke="var(--color-gold)" strokeWidth={2.5} dot={{ r: 2.5 }} />
+            <Line type="monotone" dataKey="Burned" stroke="var(--color-accent)" strokeWidth={2.5} dot={{ r: 2.5 }} />
           </LineChart>
         </ResponsiveContainer>
       ) : (

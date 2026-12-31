@@ -3,7 +3,7 @@
 import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { ProfileSchema, type ProfileFormValues } from "@/lib/validations/schemas";
-import { ACTIVITY_LEVEL_LABELS, FITNESS_GOAL_LABELS } from "@/types";
+import { ACTIVITY_LEVEL_LABELS, DIETARY_PREFERENCE_LABELS, FITNESS_GOAL_LABELS } from "@/types";
 import type { Profile } from "@/types";
 import { Input, Select } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
@@ -16,6 +16,7 @@ const activityOptions = Object.entries(ACTIVITY_LEVEL_LABELS).map(([value, label
   label,
 }));
 const goalOptions = Object.entries(FITNESS_GOAL_LABELS).map(([value, label]) => ({ value, label }));
+const dietOptions = Object.entries(DIETARY_PREFERENCE_LABELS).map(([value, label]) => ({ value, label }));
 const genderOptions = [
   { value: "female", label: "Female" },
   { value: "male", label: "Male" },
@@ -41,6 +42,19 @@ function timeZoneOptions(current: string) {
   return all.map((z) => ({ value: z, label: z.replaceAll("_", " ") }));
 }
 
+/** Number inputs hold strings; an empty one must read as missing, not as 0. */
+const NUMBER_FIELDS = ["age", "heightCm", "currentWeightKg", "targetWeightKg"] as const;
+
+/** Allowed, but probably not what the user meant. */
+function goalHint(goal: string, current: string, target: string): string | undefined {
+  if (!current || !target) return undefined;
+  const mismatch =
+    (goal === "lose_weight" && Number(target) >= Number(current)) || (goal === "gain_weight" && Number(target) <= Number(current));
+  return mismatch
+    ? `Your target is not ${goal === "lose_weight" ? "below" : "above"} your current weight, so your calorie target will keep your weight steady.`
+    : undefined;
+}
+
 const noopSubscribe = () => () => {};
 
 interface ProfileFormProps {
@@ -59,6 +73,9 @@ export function ProfileForm({ existingProfile, mode }: ProfileFormProps) {
     activityLevel: existingProfile?.activityLevel ?? "moderately_active",
     fitnessGoal: existingProfile?.fitnessGoal ?? "improve_fitness",
     displayName: existingProfile?.displayName ?? "",
+    dietaryPreference: existingProfile?.dietaryPreference ?? "none",
+    allergies: existingProfile?.allergies ?? "",
+    injuries: existingProfile?.injuries ?? "",
     // The browser zone is only known on the client; the select is rendered
     // after hydration (see `mounted`) so server and client markup match.
     timezone: existingProfile?.timezone ?? (typeof window === "undefined" ? DEFAULT_TIME_ZONE : detectTimeZone()),
@@ -76,12 +93,15 @@ export function ProfileForm({ existingProfile, mode }: ProfileFormProps) {
     e.preventDefault();
     setSubmitError(null);
 
-    const parsed = ProfileSchema.safeParse(values);
+    const parsed = ProfileSchema.safeParse({
+      ...values,
+      ...Object.fromEntries(NUMBER_FIELDS.map((k) => [k, values[k].trim() === "" ? undefined : values[k]])),
+    });
     if (!parsed.success) {
       const fieldErrors: Partial<Record<keyof ProfileFormValues, string>> = {};
       for (const issue of parsed.error.issues) {
         const key = issue.path[0] as keyof ProfileFormValues;
-        fieldErrors[key] = issue.message;
+        fieldErrors[key] ??= issue.message;
       }
       setErrors(fieldErrors);
       return;
@@ -195,7 +215,36 @@ export function ProfileForm({ existingProfile, mode }: ProfileFormProps) {
         required
         options={goalOptions}
         value={values.fitnessGoal}
+        hint={goalHint(values.fitnessGoal, values.currentWeightKg, values.targetWeightKg)}
         onChange={(e) => update("fitnessGoal", e.target.value)}
+      />
+
+      <Select
+        label="Diet"
+        hint="Your weekly plan only suggests meals that fit"
+        options={dietOptions}
+        value={values.dietaryPreference}
+        onChange={(e) => update("dietaryPreference", e.target.value)}
+      />
+
+      <Input
+        label="Food allergies"
+        hint="Optional, separated by commas. Left out of suggested meals"
+        placeholder="e.g. peanuts, milk"
+        maxLength={200}
+        value={values.allergies}
+        error={errors.allergies}
+        onChange={(e) => update("allergies", e.target.value)}
+      />
+
+      <Input
+        label="Injuries or conditions"
+        hint="Optional. Your workouts will avoid straining them"
+        placeholder="e.g. sore left knee"
+        maxLength={200}
+        value={values.injuries}
+        error={errors.injuries}
+        onChange={(e) => update("injuries", e.target.value)}
       />
 
       {mounted ? (

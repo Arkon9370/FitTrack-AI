@@ -19,6 +19,9 @@ function toRow(values: ProfileFormValues): ProfileUpdate {
   };
   if (values.timezone !== undefined) row.timezone = values.timezone;
   if (values.displayName !== undefined) row.display_name = values.displayName || null;
+  if (values.dietaryPreference !== undefined) row.dietary_preference = values.dietaryPreference;
+  if (values.allergies !== undefined) row.allergies = values.allergies || null;
+  if (values.injuries !== undefined) row.injuries = values.injuries || null;
   return row;
 }
 
